@@ -28,6 +28,7 @@ mod static_resource;
 pub mod app_settings;
 pub mod background_task;
 pub mod fetch_operation;
+pub mod history_state;
 pub mod pull_operation;
 pub mod push_operation;
 pub mod switch_branch_operation;

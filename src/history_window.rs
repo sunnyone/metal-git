@@ -7,6 +7,7 @@ use crate::branch_tree::{self, BranchTreeKind, BranchTreeNode};
 use crate::commit_diff_panel::CommitDiffPanel;
 use crate::fetch_operation::FetchOperation;
 use crate::gtk_utils;
+use crate::history_state::HistoryState;
 use crate::long_running_operation::{self, LongRunningStatus, LongRunningStatusSender};
 use crate::pull_operation::PullOperation;
 use crate::push_dialog::PushDialog;
@@ -44,6 +45,10 @@ pub struct HistoryWindow {
     window: gtk::ApplicationWindow,
     window_manager: Weak<WindowManager>,
     repository_manager: Rc<RepositoryManager>,
+    /// What the window has chosen, which its parts follow
+    history_state: Rc<HistoryState>,
+    /// Kept alive here, as the history state holds it only weakly
+    #[allow(dead_code)]
     commit_diff_panel: Rc<CommitDiffPanel>,
     status_bar: Rc<StatusBar>,
     task_runner: Rc<TaskRunner>,
@@ -284,7 +289,9 @@ impl HistoryWindow {
             .build();
         commit_notebook.append_page(&commit_scrolled, Some(&gtk::Label::new(Some("Commit"))));
 
-        let commit_diff_panel = CommitDiffPanel::new(Rc::clone(&repository_manager));
+        let history_state = HistoryState::new();
+        let commit_diff_panel =
+            CommitDiffPanel::new(Rc::clone(&repository_manager), Rc::clone(&history_state));
         let diff_widget = commit_diff_panel.widget();
         commit_notebook.append_page(&diff_widget, Some(&gtk::Label::new(Some("Diff"))));
 
@@ -325,6 +332,7 @@ impl HistoryWindow {
                 window,
                 window_manager,
                 repository_manager,
+                history_state,
                 commit_diff_panel,
                 status_bar,
                 task_runner,
@@ -476,7 +484,7 @@ impl HistoryWindow {
         let graph = self.graph.clone();
         let repository_manager = self.repository_manager.clone();
         let commit_textview = self.commit_textview.clone();
-        let commit_diff_panel = self.commit_diff_panel.clone();
+        let history_state = self.history_state.clone();
         let current_index = self.current_index.clone();
         self.history_selection.connect_selected_notify(move |selection| {
             update_from_selection(
@@ -484,7 +492,7 @@ impl HistoryWindow {
                 &graph,
                 &repository_manager,
                 &commit_textview,
-                &commit_diff_panel,
+                &history_state,
                 &current_index,
             );
         });
@@ -820,6 +828,7 @@ impl HistoryWindow {
             self.history_selection.set_selected(0);
         } else {
             self.commit_textview.buffer().set_text("");
+            self.history_state.select_commit(None);
         }
 
         Ok(())
@@ -1036,7 +1045,6 @@ impl HistoryWindow {
 fn update_selected_commit_widgets(
     repository_manager: &Rc<RepositoryManager>,
     commit_textview: &gtk::TextView,
-    commit_diff_panel: &Rc<CommitDiffPanel>,
     station: &railway::RailwayCommit,
 ) -> Result<(), git2::Error> {
     let repo = repository_manager.open()?;
@@ -1052,7 +1060,6 @@ fn update_selected_commit_widgets(
     );
 
     commit_textview.buffer().set_text(&text);
-    commit_diff_panel.update_commit(station.oid)?;
     Ok(())
 }
 
@@ -1060,19 +1067,16 @@ fn update_selected_commit_by_index(
     graph: &Rc<RefCell<Rc<railway::RailwayGraph>>>,
     repository_manager: &Rc<RepositoryManager>,
     commit_textview: &gtk::TextView,
-    commit_diff_panel: &Rc<CommitDiffPanel>,
+    history_state: &HistoryState,
     index: usize,
 ) -> Result<(), git2::Error> {
     let Some(station) = graph.borrow().commit(index).cloned() else {
         return Ok(());
     };
 
-    update_selected_commit_widgets(
-        repository_manager,
-        commit_textview,
-        commit_diff_panel,
-        &station,
-    )
+    update_selected_commit_widgets(repository_manager, commit_textview, &station)?;
+    history_state.select_commit(Some(station.oid));
+    Ok(())
 }
 
 fn update_from_selection(
@@ -1080,7 +1084,7 @@ fn update_from_selection(
     graph: &Rc<RefCell<Rc<railway::RailwayGraph>>>,
     repository_manager: &Rc<RepositoryManager>,
     commit_textview: &gtk::TextView,
-    commit_diff_panel: &Rc<CommitDiffPanel>,
+    history_state: &HistoryState,
     current_index: &Rc<RefCell<Option<usize>>>,
 ) {
     let selected = selection.selected();
@@ -1097,7 +1101,7 @@ fn update_from_selection(
         graph,
         repository_manager,
         commit_textview,
-        commit_diff_panel,
+        history_state,
         index,
     );
 }
