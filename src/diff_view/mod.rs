@@ -2,21 +2,31 @@
 
 mod diff_text_view;
 mod gutter;
+mod loading;
 mod split;
 mod text;
 mod unified;
 
+use futures::future;
+use gtk::glib;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::future::Future;
 use std::rc::Rc;
 
 use crate::app_settings::{self, DiffLayout};
-use crate::diff::{self, DiffSettings, DiffTarget, Differ, FileDiff, FileStatus, LineKind, Reveal};
+use crate::diff::{
+    DiffSettings, DiffTarget, Differ, FileDiff, FileStatus, LineKind, PreparedDiff, Reveal,
+};
+use loading::{wait_up_to, Ensure, PendingDiff, Waited, SLOW_DELAY};
 use split::SplitView;
 use text::RevealFileGap;
 use unified::UnifiedView;
 
 const LAYOUTS: [DiffLayout; 2] = [DiffLayout::Unified, DiffLayout::Split];
+
+/// Opacity of the diff shown while the next one is loading
+const LOADING_OPACITY: f64 = 0.6;
 
 fn layout_label(layout: DiffLayout) -> &'static str {
     match layout {
@@ -58,9 +68,32 @@ struct Content {
 
 type SharedContent = Rc<RefCell<Content>>;
 
+/// What looks different while a diff is loading.
+struct LoadingLook {
+    spinner: gtk::Spinner,
+    stack: gtk::Stack,
+}
+
+impl LoadingLook {
+    /// Spins the spinner and dims the diff shown during `body`.
+    async fn with_loading<T>(&self, body: impl Future<Output = T>) -> T {
+        self.set(true);
+        let _ensure = Ensure(|| self.set(false));
+        body.await
+    }
+
+    fn set(&self, loading: bool) {
+        self.spinner.set_visible(loading);
+        self.spinner.set_spinning(loading);
+        self.stack
+            .set_opacity(if loading { LOADING_OPACITY } else { 1.0 });
+    }
+}
+
 pub struct DiffViewer {
     root: gtk::Box,
     summary: gtk::Label,
+    spinner: gtk::Spinner,
     whitespace_check: gtk::CheckButton,
     layout_dropdown: gtk::DropDown,
     stack: gtk::Stack,
@@ -71,8 +104,11 @@ pub struct DiffViewer {
     /// Takes the diffs, and reads the old versions of files, which hold the
     /// unchanged lines that the diff leaves out
     differ: Differ,
-    /// What is shown, taken again when the settings change
-    target: RefCell<Option<DiffTarget>>,
+    /// What the files shown are of, or the target whose diff could not be
+    /// taken; taken again when the settings change
+    shown: RefCell<Option<DiffTarget>>,
+    /// The diff on its way, if any. Replacing it stops it.
+    pending: RefCell<Option<PendingDiff>>,
     /// Set while the check follows the saved setting, so that it does not
     /// take the diff again
     syncing_whitespace: Cell<bool>,
@@ -87,6 +123,8 @@ impl DiffViewer {
             .hexpand(true)
             .css_classes(["dim-label"])
             .build();
+
+        let spinner = gtk::Spinner::builder().visible(false).build();
 
         let whitespace_check = gtk::CheckButton::builder()
             .label("Hide whitespace")
@@ -109,6 +147,7 @@ impl DiffViewer {
             .margin_bottom(4)
             .build();
         toolbar.append(&summary);
+        toolbar.append(&spinner);
         toolbar.append(&whitespace_check);
         toolbar.append(&layout_dropdown);
 
@@ -135,6 +174,7 @@ impl DiffViewer {
         let viewer = Rc::new(DiffViewer {
             root,
             summary,
+            spinner,
             whitespace_check,
             layout_dropdown,
             stack,
@@ -142,7 +182,8 @@ impl DiffViewer {
             split,
             content,
             differ,
-            target: RefCell::new(None),
+            shown: RefCell::new(None),
+            pending: RefCell::new(None),
             syncing_whitespace: Cell::new(false),
             shown_callbacks: RefCell::new(Vec::new()),
         });
@@ -198,20 +239,63 @@ impl DiffViewer {
     }
 
     /// Shows the diff of a target, and takes it again when the settings change.
-    pub fn show(&self, target: &DiffTarget) -> Result<(), git2::Error> {
+    /// The diff is taken off the main thread, and the one shown stays until its
+    /// files come, when the callbacks of `connect_shown` are told. A diff asked
+    /// for later replaces it, and then it never comes. A diff that cannot be
+    /// taken shows why in place of the files.
+    pub fn show(self: &Rc<Self>, target: &DiffTarget) {
         self.follow_saved_whitespace();
-        self.target.replace(Some(target.clone()));
-        self.refresh()
+        self.load(target.clone());
+    }
+
+    /// The target the viewer is taking the diff of, or else the one it shows:
+    /// what to compare a wanted target with.
+    pub fn requested(&self) -> Option<DiffTarget> {
+        match self.pending.borrow().as_ref() {
+            Some(pending) => Some(pending.target.clone()),
+            None => self.shown.borrow().clone(),
+        }
+    }
+
+    #[cfg(test)]
+    pub async fn test_with_loading<T>(&self, body: impl Future<Output = T>) -> T {
+        self.loading_look().with_loading(body).await
+    }
+
+    #[cfg(test)]
+    pub fn hides_whitespace(&self) -> bool {
+        self.whitespace_check.is_active()
+    }
+
+    #[cfg(test)]
+    pub fn is_dimmed(&self) -> bool {
+        self.stack.opacity() < 1.0
+    }
+
+    /// Whether a diff is on its way.
+    #[cfg(test)]
+    pub fn is_loading(&self) -> bool {
+        self.pending.borrow().is_some()
     }
 
     /// Checks "Hide whitespace" as saved, which another window may have
-    /// changed since this one was made.
-    fn follow_saved_whitespace(&self) {
+    /// changed since this one was made. Gives whether it changed.
+    fn follow_saved_whitespace(&self) -> bool {
         let hide = app_settings::load_hide_whitespace(&app_settings::whitespace_path());
-        if self.whitespace_check.is_active() != hide {
-            self.syncing_whitespace.set(true);
-            self.whitespace_check.set_active(hide);
-            self.syncing_whitespace.set(false);
+        if self.whitespace_check.is_active() == hide {
+            return false;
+        }
+        self.syncing_whitespace.set(true);
+        self.whitespace_check.set_active(hide);
+        self.syncing_whitespace.set(false);
+        true
+    }
+
+    /// Follows the settings saved by another window, taking the diff asked
+    /// for again if they changed, as when a viewer is shown again.
+    pub fn follow_saved_settings(self: &Rc<Self>) {
+        if self.follow_saved_whitespace() {
+            self.refresh();
         }
     }
 
@@ -221,16 +305,56 @@ impl DiffViewer {
         }
     }
 
-    /// Takes the diff of the target shown again.
-    fn refresh(&self) -> Result<(), git2::Error> {
-        let Some(target) = self.target.borrow().clone() else {
-            return Ok(());
-        };
-        self.show_files(self.differ.files(&target, self.settings())?);
-        Ok(())
+    /// Takes the diff asked for again, as for other settings.
+    fn refresh(self: &Rc<Self>) {
+        if let Some(target) = self.requested() {
+            self.load(target);
+        }
     }
 
-    fn whitespace_toggled(&self) {
+    /// Takes the diff of a target and shows it. The diff asked for before, if
+    /// still on its way, stops: its `PendingDiff` is dropped when this one
+    /// replaces it.
+    fn load(self: &Rc<Self>, target: DiffTarget) {
+        let diff = loading::take_diff(self.differ.job(&target, self.settings()));
+        let look = self.loading_look();
+        // The task keeps the viewer only weakly while it waits, so that
+        // dropping the viewer drops its `PendingDiff`, which ends the task
+        let viewer = Rc::downgrade(self);
+
+        let (task, abort) = future::abortable(async move {
+            let diff = std::pin::pin!(diff);
+            let result = match wait_up_to(diff, SLOW_DELAY).await {
+                Waited::Ready(result) => result,
+                Waited::Pending(rest) => look.with_loading(rest).await,
+            };
+            if let Some(viewer) = viewer.upgrade() {
+                viewer.finish_loading(result);
+            }
+        });
+        glib::spawn_future_local(task);
+        self.pending.replace(Some(PendingDiff::new(target, abort)));
+    }
+
+    fn loading_look(&self) -> LoadingLook {
+        LoadingLook {
+            spinner: self.spinner.clone(),
+            stack: self.stack.clone(),
+        }
+    }
+
+    /// Ends the diff on its way, showing its files, or why there are none.
+    fn finish_loading(&self, result: Result<PreparedDiff, String>) {
+        if let Some(pending) = self.pending.take() {
+            self.shown.replace(Some(pending.target.clone()));
+        }
+        match result {
+            Ok(prepared) => self.show_prepared(prepared),
+            Err(message) => self.show_note(&message),
+        }
+    }
+
+    fn whitespace_toggled(self: &Rc<Self>) {
         if self.syncing_whitespace.get() {
             return;
         }
@@ -239,23 +363,21 @@ impl DiffViewer {
         {
             eprintln!("Failed to save whether whitespace is hidden: {}", err);
         }
-        dialog_when_error!("Failed to show the diff: {}", self.refresh());
+        self.refresh();
     }
 
-    /// Shows files, those of a large diff closed at first. See
+    /// Shows the files of a diff, those of a large diff closed at first. See
     /// `diff::initially_open`.
-    fn show_files(&self, files: Vec<FileDiff>) {
+    fn show_prepared(&self, prepared: PreparedDiff) {
+        let PreparedDiff { files, open } = prepared;
         self.summary.set_text(&summary_text(&files));
-        let open = diff::initially_open(&files);
         self.content.replace(Content { files, open });
         self.render();
         self.tell_shown();
     }
 
-    /// Shows no files but a message in place of the summary, such as why there
-    /// is no diff to show. Nothing is taken again when the settings change.
-    pub fn show_message(&self, message: &str) {
-        self.target.replace(None);
+    /// Shows a message in place of the summary and no files.
+    fn show_note(&self, message: &str) {
         self.summary.set_text(message);
         self.content.replace(Content::default());
         self.render();

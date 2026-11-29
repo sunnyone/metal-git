@@ -17,6 +17,10 @@ impl RepositoryManager {
         *self.work_dir_path.borrow_mut() = work_dir_path.to_string();
     }
 
+    pub fn work_dir_path(&self) -> String {
+        self.work_dir_path.borrow().clone()
+    }
+
     /// Takes the diffs of this repository.
     pub fn differ(self: &Rc<Self>) -> Differ {
         Differ::new(self.clone())
