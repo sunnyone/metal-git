@@ -256,6 +256,7 @@ fn history_window_scenarios() {
     branch_filter_should_be_reached_from_the_keyboard(&app);
     choosing_a_commit_should_set_the_history_state(&app);
     commit_diff_panel_should_list_the_files_of_the_diff_shown(&app);
+    commit_diff_panel_should_be_kept_by_the_widget_tree(&app);
 }
 
 fn should_switch_from_the_right_clicked_history_row_and_refresh_the_window(app: &gtk::Application) {
@@ -624,7 +625,7 @@ fn commit_diff_panel_should_list_the_files_of_the_diff_shown(app: &gtk::Applicat
     let history_state = HistoryState::new();
     let panel = CommitDiffPanel::new(repository_manager, history_state.clone());
     let window = gtk::Window::builder().application(app).build();
-    window.set_child(Some(&panel.widget()));
+    window.set_child(Some(&panel));
     window.present();
     while gtk::glib::MainContext::default().iteration(false) {}
     assert!(panel.listed_paths().is_empty());
@@ -636,9 +637,35 @@ fn commit_diff_panel_should_list_the_files_of_the_diff_shown(app: &gtk::Applicat
     // The list follows the diff when it is taken again for other settings
     history_state.select_commit(Some(spaced));
     assert_eq!(vec!["a.rs"], panel.listed_paths());
-    panel.diff_viewer().set_hide_whitespace(true);
+    panel.test_diff_viewer().set_hide_whitespace(true);
     assert_eq!(vec!["a.rs"], panel.listed_paths());
-    panel.diff_viewer().set_hide_whitespace(false);
+    panel.test_diff_viewer().set_hide_whitespace(false);
+
+    window.close();
+}
+
+fn commit_diff_panel_should_be_kept_by_the_widget_tree(app: &gtk::Application) {
+    let temp_dir = TempDir::new("commit-diff-panel-owner").unwrap();
+    let repo = Repository::init(temp_dir.path()).unwrap();
+    commit_files(&repo, &[("a.rs", "fn a() {}\n")]);
+    let changed = commit_files(&repo, &[("a.rs", "fn b() {}\n")]);
+    let repository_manager = RepositoryManager::new();
+    repository_manager.set_work_dir_path(temp_dir.path().to_str().unwrap());
+
+    let history_state = HistoryState::new();
+    let window = gtk::Window::builder().application(app).build();
+    let weak = {
+        let panel = CommitDiffPanel::new(repository_manager, history_state.clone());
+        window.set_child(Some(&panel));
+        panel.downgrade()
+    };
+    window.present();
+    while gtk::glib::MainContext::default().iteration(false) {}
+
+    // Nothing but the window holds the panel, which still follows the history
+    history_state.select_commit(Some(changed));
+    while gtk::glib::MainContext::default().iteration(false) {}
+    assert_eq!(vec!["a.rs"], weak.upgrade().unwrap().listed_paths());
 
     window.close();
 }
