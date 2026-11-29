@@ -614,12 +614,14 @@ impl CommitWindow {
 
     pub fn work_tree_files_selected(&self, filename: &str) -> Result<(), Error> {
         self.diff_viewer
-            .show(&DiffTarget::WorkTree(filename.to_string()))
+            .show(&DiffTarget::WorkTree(filename.to_string()));
+        Ok(())
     }
 
     pub fn index_files_selected(&self, filename: &str) -> Result<(), Error> {
         self.diff_viewer
-            .show(&DiffTarget::Index(filename.to_string()))
+            .show(&DiffTarget::Index(filename.to_string()));
+        Ok(())
     }
 
     pub fn connect_commited<F>(&self, callback: F)

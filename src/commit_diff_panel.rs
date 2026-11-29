@@ -114,28 +114,31 @@ impl CommitDiffPanel {
         });
     }
 
-    /// Shows the diff of the chosen commit, unless it is shown already. Taking
-    /// a diff is costly, so nothing is done while the panel is hidden, as when
-    /// the "Commit" tab is chosen; it is done once the panel is shown.
+    /// Shows the diff of the chosen commit, unless it is shown or on its way
+    /// already. Taking a diff is costly, so nothing is done while the panel is
+    /// hidden, as when the "Commit" tab is chosen; it is done once the panel
+    /// is shown.
     fn show_selected(&self) {
+        let selected = self.history_state().selected_commit();
+        let shown_oid = &self.imp().shown_oid;
         if !self.is_mapped() {
+            // A diff on its way would be of a commit no longer chosen
+            if self.diff_viewer().is_loading() && shown_oid.get() != selected {
+                self.diff_viewer().cancel_loading();
+                shown_oid.set(None);
+            }
             return;
         }
-        let Some(oid) = self.history_state().selected_commit() else {
+        let Some(oid) = selected else {
             return;
         };
-        let shown_oid = &self.imp().shown_oid;
         if shown_oid.get() == Some(oid) {
             return;
         }
         // Set first, so that a commit whose diff cannot be taken is not tried
         // each time the panel is shown
         shown_oid.set(Some(oid));
-        if let Err(err) = self.diff_viewer().show(&DiffTarget::Commit(oid)) {
-            // Such as for a commit with no parent
-            self.diff_viewer()
-                .show_message(&format!("No diff to show: {}", err.message()));
-        }
+        self.diff_viewer().show(&DiffTarget::Commit(oid));
     }
 
     fn list_files(&self, files: &[FileDiff]) {

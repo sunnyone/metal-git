@@ -8,7 +8,8 @@ use std::rc::Rc;
 use super::commit::{diff_trees, list_commit_diff_files, ListCommitDiffResult};
 use super::context::read_old_content;
 use super::from_git::{files_from_diff, DiffSettings};
-use super::model::FileDiff;
+use super::model::{initially_open, FileDiff};
+use crate::background_task::CancelToken;
 use crate::repository_manager::RepositoryManager;
 
 /// What to take the diff of.
@@ -42,44 +43,17 @@ impl Differ {
         target: &DiffTarget,
         settings: DiffSettings,
     ) -> Result<Vec<FileDiff>, Error> {
-        let repo = self.repository_manager.open()?;
-        let mut files = match target {
-            DiffTarget::Commit(oid) => {
-                let commit = repo.find_commit(*oid)?;
-                let parent_tree = commit.parent(0)?.tree()?;
-                let tree = commit.tree()?;
-                files_from_diff(&diff_trees(
-                    &repo,
-                    Some(&parent_tree),
-                    Some(&tree),
-                    settings,
-                )?)?
-            }
-            DiffTarget::WorkTree(path) => {
-                // A file not tracked yet has no old version, so the settings
-                // do not change it
-                if repo.status_file(Path::new(path))? == git2::Status::WT_NEW {
-                    return Ok(vec![untracked_file(&repo, path)]);
-                }
-                let mut options = settings.options();
-                options.pathspec(path);
-                files_from_diff(&repo.diff_index_to_workdir(None, Some(&mut options))?)?
-            }
-            DiffTarget::Index(path) => {
-                let mut options = settings.options();
-                options.pathspec(path);
-                let head_tree = repo.head()?.peel_to_tree()?;
-                files_from_diff(&repo.diff_tree_to_index(
-                    Some(&head_tree),
-                    None,
-                    Some(&mut options),
-                )?)?
-            }
-        };
-        for file in &mut files {
-            file.whitespace_ignored = settings.ignore_whitespace;
+        files_of(&self.repository_manager.open()?, target, settings)
+    }
+
+    /// A job that takes the diff of a target off the main thread. See
+    /// `DiffJob`.
+    pub fn job(&self, target: &DiffTarget, settings: DiffSettings) -> DiffJob {
+        DiffJob {
+            work_dir: self.repository_manager.work_dir_path(),
+            target: target.clone(),
+            settings,
         }
-        Ok(files)
     }
 
     /// The files a commit changed, in the order of `files` for the commit.
@@ -102,4 +76,96 @@ fn untracked_file(repo: &Repository, path: &str) -> FileDiff {
         None => "This file is not browsable: the repository has no work tree".to_string(),
     };
     FileDiff::all_added(path, &text)
+}
+
+/// The files of the diff of a target, taken as the settings say, with their
+/// changed words not marked yet. See `FileDiff::emphasize`.
+fn files_of(
+    repo: &Repository,
+    target: &DiffTarget,
+    settings: DiffSettings,
+) -> Result<Vec<FileDiff>, Error> {
+    let mut files = match target {
+        DiffTarget::Commit(oid) => {
+            let commit = repo.find_commit(*oid)?;
+            let parent_tree = commit.parent(0)?.tree()?;
+            let tree = commit.tree()?;
+            files_from_diff(&diff_trees(
+                repo,
+                Some(&parent_tree),
+                Some(&tree),
+                settings,
+            )?)?
+        }
+        DiffTarget::WorkTree(path) => {
+            // A file not tracked yet has no old version, so the settings
+            // do not change it
+            if repo.status_file(Path::new(path))? == git2::Status::WT_NEW {
+                return Ok(vec![untracked_file(repo, path)]);
+            }
+            let mut options = settings.options();
+            options.pathspec(path);
+            files_from_diff(&repo.diff_index_to_workdir(None, Some(&mut options))?)?
+        }
+        DiffTarget::Index(path) => {
+            let mut options = settings.options();
+            options.pathspec(path);
+            let head_tree = repo.head()?.peel_to_tree()?;
+            files_from_diff(&repo.diff_tree_to_index(
+                Some(&head_tree),
+                None,
+                Some(&mut options),
+            )?)?
+        }
+    };
+    for file in &mut files {
+        file.whitespace_ignored = settings.ignore_whitespace;
+    }
+    Ok(files)
+}
+
+/// Takes the diff of a target and gets the files that start open ready to
+/// draw, with their changed words marked and their tokens found, which are
+/// the costly parts. It holds only plain data, so that it can run on another
+/// thread, where it opens the repository again.
+pub struct DiffJob {
+    work_dir: String,
+    target: DiffTarget,
+    settings: DiffSettings,
+}
+
+/// The files of a diff, and which of them start open, as `initially_open`
+/// says. The open ones are marked and highlighted.
+#[derive(Debug)]
+pub struct PreparedDiff {
+    pub files: Vec<FileDiff>,
+    pub open: Vec<bool>,
+}
+
+impl DiffJob {
+    pub fn target(&self) -> &DiffTarget {
+        &self.target
+    }
+
+    /// Takes the diff, or gives `None` once the token is cancelled. It checks
+    /// the token between files, so that a diff nobody waits for any more stops
+    /// soon.
+    pub fn run(&self, cancel: &CancelToken) -> Result<Option<PreparedDiff>, Error> {
+        let repo = Repository::discover(&self.work_dir)?;
+        let mut files = files_of(&repo, &self.target, self.settings)?;
+        let open = initially_open(&files);
+        for (file, &open) in files.iter_mut().zip(&open) {
+            if cancel.is_cancelled() {
+                return Ok(None);
+            }
+            if open {
+                file.emphasize();
+                file.highlight();
+            }
+        }
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        Ok(Some(PreparedDiff { files, open }))
+    }
 }
