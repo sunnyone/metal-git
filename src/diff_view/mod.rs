@@ -188,6 +188,11 @@ impl DiffViewer {
     }
 
     #[cfg(test)]
+    pub fn summary(&self) -> String {
+        self.summary.text().to_string()
+    }
+
+    #[cfg(test)]
     pub fn set_hide_whitespace(&self, hide: bool) {
         self.whitespace_check.set_active(hide);
     }
@@ -244,6 +249,20 @@ impl DiffViewer {
         let open = diff::initially_open(&files);
         self.content.replace(Content { files, open });
         self.render();
+        self.tell_shown();
+    }
+
+    /// Shows no files but a message in place of the summary, such as why there
+    /// is no diff to show. Nothing is taken again when the settings change.
+    pub fn show_message(&self, message: &str) {
+        self.target.replace(None);
+        self.summary.set_text(message);
+        self.content.replace(Content::default());
+        self.render();
+        self.tell_shown();
+    }
+
+    fn tell_shown(&self) {
         let content = self.content.borrow();
         for callback in self.shown_callbacks.borrow().iter() {
             callback(&content.files);
