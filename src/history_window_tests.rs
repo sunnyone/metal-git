@@ -257,6 +257,7 @@ fn history_window_scenarios() {
     choosing_a_commit_should_set_the_history_state(&app);
     commit_diff_panel_should_list_the_files_of_the_diff_shown(&app);
     commit_diff_panel_should_be_kept_by_the_widget_tree(&app);
+    commit_diff_panel_should_take_the_diff_only_while_it_is_shown(&app);
 }
 
 fn should_switch_from_the_right_clicked_history_row_and_refresh_the_window(app: &gtk::Application) {
@@ -666,6 +667,61 @@ fn commit_diff_panel_should_be_kept_by_the_widget_tree(app: &gtk::Application) {
     history_state.select_commit(Some(changed));
     while gtk::glib::MainContext::default().iteration(false) {}
     assert_eq!(vec!["a.rs"], weak.upgrade().unwrap().listed_paths());
+
+    window.close();
+}
+
+fn commit_diff_panel_should_take_the_diff_only_while_it_is_shown(app: &gtk::Application) {
+    let temp_dir = TempDir::new("commit-diff-panel-lazy").unwrap();
+    let repo = Repository::init(temp_dir.path()).unwrap();
+    let root = commit_files(&repo, &[("a.rs", "fn a() {}\n")]);
+    let first = commit_files(&repo, &[("a.rs", "fn b() {}\n")]);
+    let second = commit_files(&repo, &[("a.rs", "fn b() {}\n"), ("b.rs", "fn c() {}\n")]);
+    let repository_manager = RepositoryManager::new();
+    repository_manager.set_work_dir_path(temp_dir.path().to_str().unwrap());
+
+    let history_state = HistoryState::new();
+    let panel = CommitDiffPanel::new(repository_manager, history_state.clone());
+    // As in the history window: the "Commit" tab first, then the "Diff" tab
+    let notebook = gtk::Notebook::new();
+    notebook.append_page(&gtk::Label::new(Some("commit")), None::<&gtk::Widget>);
+    notebook.append_page(&panel, None::<&gtk::Widget>);
+    let window = gtk::Window::builder().application(app).build();
+    window.set_child(Some(&notebook));
+    window.present();
+    let pump = || while gtk::glib::MainContext::default().iteration(false) {};
+    pump();
+
+    // On the "Commit" tab, choosing a commit takes no diff
+    history_state.select_commit(Some(first));
+    assert_eq!(None, panel.shown_oid());
+    assert!(panel.listed_paths().is_empty());
+
+    // Showing the "Diff" tab takes the diff of the commit chosen by then
+    notebook.set_current_page(Some(1));
+    pump();
+    assert_eq!(Some(first), panel.shown_oid());
+    assert_eq!(vec!["a.rs"], panel.listed_paths());
+
+    // While it is shown, choosing another commit shows it at once
+    history_state.select_commit(Some(second));
+    assert_eq!(Some(second), panel.shown_oid());
+    assert_eq!(vec!["b.rs"], panel.listed_paths());
+
+    // Hidden again, the diff stays as it is until the tab is shown again
+    notebook.set_current_page(Some(0));
+    pump();
+    history_state.select_commit(Some(first));
+    assert_eq!(Some(second), panel.shown_oid());
+    notebook.set_current_page(Some(1));
+    pump();
+    assert_eq!(Some(first), panel.shown_oid());
+
+    // A commit with no parent has no diff, which the panel says in place of one
+    history_state.select_commit(Some(root));
+    assert!(panel.listed_paths().is_empty());
+    let summary = panel.test_diff_viewer().summary();
+    assert!(summary.starts_with("No diff to show"), "{}", summary);
 
     window.close();
 }

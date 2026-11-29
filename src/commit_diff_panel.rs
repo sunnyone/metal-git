@@ -1,3 +1,4 @@
+use git2::Oid;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -10,13 +11,15 @@ use crate::repository_manager::RepositoryManager;
 
 mod imp {
     use super::*;
-    use std::cell::OnceCell;
+    use std::cell::{Cell, OnceCell};
 
     #[derive(Default)]
     pub struct CommitDiffPanel {
         pub diff_list_box: gtk::ListBox,
         pub diff_viewer: OnceCell<Rc<DiffViewer>>,
         pub history_state: OnceCell<Rc<HistoryState>>,
+        /// The commit whose diff the panel shows, or tried to
+        pub shown_oid: Cell<Option<Oid>>,
     }
 
     #[glib::object_subclass]
@@ -34,13 +37,20 @@ mod imp {
         }
     }
 
-    impl WidgetImpl for CommitDiffPanel {}
+    impl WidgetImpl for CommitDiffPanel {
+        /// Shown, as when the "Diff" tab is chosen: the commit chosen while
+        /// the panel was hidden is shown now.
+        fn map(&self) {
+            self.parent_map();
+            self.obj().show_selected();
+        }
+    }
     impl BoxImpl for CommitDiffPanel {}
 }
 
 glib::wrapper! {
     /// The files and the diff of the commit chosen in the history, which it
-    /// follows. The widget tree owns it, like any widget.
+    /// follows while it is visible. The widget tree owns it, like any widget.
     pub struct CommitDiffPanel(ObjectSubclass<imp::CommitDiffPanel>)
         @extends gtk::Box, gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable;
@@ -85,9 +95,10 @@ impl CommitDiffPanel {
         self.imp().history_state.get().unwrap()
     }
 
-    /// Shows the commit chosen in the history whenever it changes, and lists
-    /// the files of each diff shown, so that the list and the diff always
-    /// match, even when the diff is taken again for other settings.
+    /// Shows the commit chosen in the history whenever it changes, as `map`
+    /// does when the panel is shown, and lists the files of each diff shown,
+    /// so that the list and the diff always match, even when the diff is
+    /// taken again for other settings.
     fn follow_history(&self) {
         let weak = self.downgrade();
         self.history_state().connect_selected_commit_changed(move || {
@@ -103,13 +114,28 @@ impl CommitDiffPanel {
         });
     }
 
-    /// Shows the diff of the chosen commit. A commit whose diff cannot be
-    /// taken, such as one with no parent, leaves the diff shown as it is.
+    /// Shows the diff of the chosen commit, unless it is shown already. Taking
+    /// a diff is costly, so nothing is done while the panel is hidden, as when
+    /// the "Commit" tab is chosen; it is done once the panel is shown.
     fn show_selected(&self) {
+        if !self.is_mapped() {
+            return;
+        }
         let Some(oid) = self.history_state().selected_commit() else {
             return;
         };
-        let _ = self.diff_viewer().show(&DiffTarget::Commit(oid));
+        let shown_oid = &self.imp().shown_oid;
+        if shown_oid.get() == Some(oid) {
+            return;
+        }
+        // Set first, so that a commit whose diff cannot be taken is not tried
+        // each time the panel is shown
+        shown_oid.set(Some(oid));
+        if let Err(err) = self.diff_viewer().show(&DiffTarget::Commit(oid)) {
+            // Such as for a commit with no parent
+            self.diff_viewer()
+                .show_message(&format!("No diff to show: {}", err.message()));
+        }
     }
 
     fn list_files(&self, files: &[FileDiff]) {
@@ -145,6 +171,11 @@ impl CommitDiffPanel {
         if let Ok(file_index) = usize::try_from(row_index) {
             self.diff_viewer().scroll_to_file(file_index);
         }
+    }
+
+    #[cfg(test)]
+    pub fn shown_oid(&self) -> Option<Oid> {
+        self.imp().shown_oid.get()
     }
 
     #[cfg(test)]
