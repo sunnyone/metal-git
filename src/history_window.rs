@@ -47,9 +47,6 @@ pub struct HistoryWindow {
     repository_manager: Rc<RepositoryManager>,
     /// What the window has chosen, which its parts follow
     history_state: Rc<HistoryState>,
-    /// Kept alive here, as the history state holds it only weakly
-    #[allow(dead_code)]
-    commit_diff_panel: Rc<CommitDiffPanel>,
     status_bar: Rc<StatusBar>,
     task_runner: Rc<TaskRunner>,
     status_sender: LongRunningStatusSender,
@@ -292,8 +289,7 @@ impl HistoryWindow {
         let history_state = HistoryState::new();
         let commit_diff_panel =
             CommitDiffPanel::new(Rc::clone(&repository_manager), Rc::clone(&history_state));
-        let diff_widget = commit_diff_panel.widget();
-        commit_notebook.append_page(&diff_widget, Some(&gtk::Label::new(Some("Diff"))));
+        commit_notebook.append_page(&commit_diff_panel, Some(&gtk::Label::new(Some("Diff"))));
 
         let status_bar = StatusBar::new();
         root.append(&status_bar.widget());
@@ -333,7 +329,6 @@ impl HistoryWindow {
                 window_manager,
                 repository_manager,
                 history_state,
-                commit_diff_panel,
                 status_bar,
                 task_runner,
                 status_sender,

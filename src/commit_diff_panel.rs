@@ -1,4 +1,6 @@
+use gtk::glib;
 use gtk::prelude::*;
+use gtk::subclass::prelude::*;
 use std::rc::Rc;
 
 use crate::diff::{DiffTarget, FileDiff};
@@ -6,65 +8,96 @@ use crate::diff_view::{self, DiffViewer};
 use crate::history_state::HistoryState;
 use crate::repository_manager::RepositoryManager;
 
-/// The files and the diff of the commit chosen in the history, which it follows.
-pub struct CommitDiffPanel {
-    paned: gtk::Paned,
-    diff_list_box: gtk::ListBox,
-    diff_viewer: Rc<DiffViewer>,
-    history_state: Rc<HistoryState>,
+mod imp {
+    use super::*;
+    use std::cell::OnceCell;
+
+    #[derive(Default)]
+    pub struct CommitDiffPanel {
+        pub diff_list_box: gtk::ListBox,
+        pub diff_viewer: OnceCell<Rc<DiffViewer>>,
+        pub history_state: OnceCell<Rc<HistoryState>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for CommitDiffPanel {
+        const NAME: &'static str = "MetalGitCommitDiffPanel";
+        type Type = super::CommitDiffPanel;
+        type ParentType = gtk::Box;
+    }
+
+    impl ObjectImpl for CommitDiffPanel {
+        fn constructed(&self) {
+            self.parent_constructed();
+            self.diff_list_box
+                .set_selection_mode(gtk::SelectionMode::Single);
+        }
+    }
+
+    impl WidgetImpl for CommitDiffPanel {}
+    impl BoxImpl for CommitDiffPanel {}
+}
+
+glib::wrapper! {
+    /// The files and the diff of the commit chosen in the history, which it
+    /// follows. The widget tree owns it, like any widget.
+    pub struct CommitDiffPanel(ObjectSubclass<imp::CommitDiffPanel>)
+        @extends gtk::Box, gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable;
 }
 
 impl CommitDiffPanel {
     pub fn new(
         repository_manager: Rc<RepositoryManager>,
         history_state: Rc<HistoryState>,
-    ) -> Rc<CommitDiffPanel> {
-        let paned = gtk::Paned::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .build();
-
-        let diff_list_box = gtk::ListBox::new();
-        diff_list_box.set_selection_mode(gtk::SelectionMode::Single);
+    ) -> CommitDiffPanel {
+        let panel: CommitDiffPanel = glib::Object::new();
+        let imp = panel.imp();
 
         let list_scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Automatic)
             .vscrollbar_policy(gtk::PolicyType::Automatic)
-            .child(&diff_list_box)
+            .child(&imp.diff_list_box)
             .build();
-        paned.set_start_child(Some(&list_scrolled));
-
         let diff_viewer = DiffViewer::new(repository_manager.differ());
-        paned.set_end_child(Some(&diff_viewer.widget()));
+        let paned = gtk::Paned::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .hexpand(true)
+            .vexpand(true)
+            .start_child(&list_scrolled)
+            .end_child(&diff_viewer.widget())
+            .build();
+        panel.append(&paned);
 
-        let commit_diff_panel = Rc::new(CommitDiffPanel {
-            paned,
-            diff_list_box,
-            diff_viewer,
-            history_state,
-        });
+        let _ = imp.diff_viewer.set(diff_viewer);
+        let _ = imp.history_state.set(history_state);
 
-        commit_diff_panel.setup_list_box();
-        commit_diff_panel.follow_history();
-        commit_diff_panel
+        panel.setup_list_box();
+        panel.follow_history();
+        panel
     }
 
-    pub fn widget(&self) -> gtk::Widget {
-        self.paned.clone().upcast::<gtk::Widget>()
+    fn diff_viewer(&self) -> &Rc<DiffViewer> {
+        self.imp().diff_viewer.get().unwrap()
+    }
+
+    fn history_state(&self) -> &Rc<HistoryState> {
+        self.imp().history_state.get().unwrap()
     }
 
     /// Shows the commit chosen in the history whenever it changes, and lists
     /// the files of each diff shown, so that the list and the diff always
     /// match, even when the diff is taken again for other settings.
-    fn follow_history(self: &Rc<Self>) {
-        let w = Rc::downgrade(self);
-        self.history_state.connect_selected_commit_changed(move || {
-            if let Some(panel) = w.upgrade() {
+    fn follow_history(&self) {
+        let weak = self.downgrade();
+        self.history_state().connect_selected_commit_changed(move || {
+            if let Some(panel) = weak.upgrade() {
                 panel.show_selected();
             }
         });
-        let w = Rc::downgrade(self);
-        self.diff_viewer.connect_shown(move |files| {
-            if let Some(panel) = w.upgrade() {
+        let weak = self.downgrade();
+        self.diff_viewer().connect_shown(move |files| {
+            if let Some(panel) = weak.upgrade() {
                 panel.list_files(files);
             }
         });
@@ -73,33 +106,35 @@ impl CommitDiffPanel {
     /// Shows the diff of the chosen commit. A commit whose diff cannot be
     /// taken, such as one with no parent, leaves the diff shown as it is.
     fn show_selected(&self) {
-        let Some(oid) = self.history_state.selected_commit() else {
+        let Some(oid) = self.history_state().selected_commit() else {
             return;
         };
-        let _ = self.diff_viewer.show(&DiffTarget::Commit(oid));
+        let _ = self.diff_viewer().show(&DiffTarget::Commit(oid));
     }
 
     fn list_files(&self, files: &[FileDiff]) {
-        clear_list_box(&self.diff_list_box);
+        let list_box = &self.imp().diff_list_box;
+        clear_list_box(list_box);
         for file in files {
-            self.diff_list_box.append(&file_row(file));
+            list_box.append(&file_row(file));
         }
-        self.diff_list_box.unselect_all();
+        list_box.unselect_all();
     }
 
     /// Choosing a file in the list scrolls the diff to it, rather than showing
     /// only that file, so that the whole commit stays in view.
-    fn setup_list_box(self: &Rc<Self>) {
-        let w = Rc::downgrade(self);
-        self.diff_list_box.connect_selected_rows_changed(move |list_box| {
-            if let (Some(panel), Some(row)) = (w.upgrade(), list_box.selected_row()) {
+    fn setup_list_box(&self) {
+        let list_box = &self.imp().diff_list_box;
+        let weak = self.downgrade();
+        list_box.connect_selected_rows_changed(move |list_box| {
+            if let (Some(panel), Some(row)) = (weak.upgrade(), list_box.selected_row()) {
                 panel.file_chosen(row.index());
             }
         });
         // Clicking the row that is selected already scrolls to it again
-        let w = Rc::downgrade(self);
-        self.diff_list_box.connect_row_activated(move |_, row| {
-            if let Some(panel) = w.upgrade() {
+        let weak = self.downgrade();
+        list_box.connect_row_activated(move |_, row| {
+            if let Some(panel) = weak.upgrade() {
                 panel.file_chosen(row.index());
             }
         });
@@ -108,19 +143,20 @@ impl CommitDiffPanel {
     fn file_chosen(&self, row_index: i32) {
         // The rows are made from the files shown, in their order
         if let Ok(file_index) = usize::try_from(row_index) {
-            self.diff_viewer.scroll_to_file(file_index);
+            self.diff_viewer().scroll_to_file(file_index);
         }
     }
 
     #[cfg(test)]
-    pub fn diff_viewer(&self) -> &DiffViewer {
-        &self.diff_viewer
+    pub fn test_diff_viewer(&self) -> &DiffViewer {
+        self.diff_viewer()
     }
 
     #[cfg(test)]
     pub fn listed_paths(&self) -> Vec<String> {
+        let list_box = &self.imp().diff_list_box;
         let mut paths = Vec::new();
-        while let Some(row) = self.diff_list_box.row_at_index(paths.len() as i32) {
+        while let Some(row) = list_box.row_at_index(paths.len() as i32) {
             let label = row
                 .child()
                 .and_then(|row_box| row_box.last_child())
