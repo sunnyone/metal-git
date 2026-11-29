@@ -254,6 +254,8 @@ fn history_window_scenarios() {
     sidebar_should_be_hidden_and_shown_by_the_toggle_action(&app);
     branch_tree_filter_should_keep_the_history_and_the_collapsed_folders(&app);
     branch_filter_should_be_reached_from_the_keyboard(&app);
+    choosing_a_commit_should_set_the_history_state(&app);
+    commit_diff_panel_should_list_the_files_of_the_diff_shown(&app);
 }
 
 fn should_switch_from_the_right_clicked_history_row_and_refresh_the_window(app: &gtk::Application) {
@@ -573,4 +575,70 @@ fn branch_filter_should_be_reached_from_the_keyboard(app: &gtk::Application) {
     entry.set_text("");
     WidgetExt::activate_action(&history_window.window, "win.toggle-sidebar", None).unwrap();
     WidgetExt::activate_action(&history_window.window, "win.toggle-sidebar", None).unwrap();
+}
+
+fn select_commit(history_window: &HistoryWindow, commit_id: git2::Oid) {
+    let graph = history_window.graph.borrow().clone();
+    let index = (0..graph.len())
+        .find(|&index| graph.commit(index).unwrap().oid == commit_id)
+        .unwrap();
+    history_window.history_selection.set_selected(index as u32);
+    while gtk::glib::MainContext::default().iteration(false) {}
+}
+
+fn choosing_a_commit_should_set_the_history_state(app: &gtk::Application) {
+    let test_repo = HistoryWindowTestRepo::new();
+    let history_window = open_history_window(app, &test_repo);
+    // The window chooses the first row of the history when it opens
+    assert_eq!(Some(test_repo.tip), history_window.history_state.selected_commit());
+
+    select_commit(&history_window, test_repo.middle);
+    assert_eq!(Some(test_repo.middle), history_window.history_state.selected_commit());
+
+    history_window.window.close();
+}
+
+fn commit_files(repo: &Repository, files: &[(&str, &str)]) -> git2::Oid {
+    let mut builder = repo.treebuilder(None).unwrap();
+    for (name, content) in files {
+        let blob = repo.blob(content.as_bytes()).unwrap();
+        builder.insert(name, blob, 0o100644).unwrap();
+    }
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = Signature::now("test", "test@example.com").unwrap();
+    let parent = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
+    let parents: Vec<&Commit<'_>> = parent.iter().collect();
+    repo.commit(Some("HEAD"), &signature, &signature, "commit", &tree, &parents)
+        .unwrap()
+}
+
+fn commit_diff_panel_should_list_the_files_of_the_diff_shown(app: &gtk::Application) {
+    let temp_dir = TempDir::new("commit-diff-panel").unwrap();
+    let repo = Repository::init(temp_dir.path()).unwrap();
+    commit_files(&repo, &[("a.rs", "fn a() {}\n"), ("b.rs", "fn b() {}\n")]);
+    let changed = commit_files(&repo, &[("a.rs", "fn a2() {}\n"), ("c.rs", "fn c() {}\n")]);
+    let spaced = commit_files(&repo, &[("a.rs", "fn  a2() {}\n"), ("c.rs", "fn c() {}\n")]);
+    let repository_manager = RepositoryManager::new();
+    repository_manager.set_work_dir_path(temp_dir.path().to_str().unwrap());
+
+    let history_state = HistoryState::new();
+    let panel = CommitDiffPanel::new(repository_manager, history_state.clone());
+    let window = gtk::Window::builder().application(app).build();
+    window.set_child(Some(&panel.widget()));
+    window.present();
+    while gtk::glib::MainContext::default().iteration(false) {}
+    assert!(panel.listed_paths().is_empty());
+
+    // A deleted file is listed by its path, as on its head line in the diff
+    history_state.select_commit(Some(changed));
+    assert_eq!(vec!["a.rs", "b.rs", "c.rs"], panel.listed_paths());
+
+    // The list follows the diff when it is taken again for other settings
+    history_state.select_commit(Some(spaced));
+    assert_eq!(vec!["a.rs"], panel.listed_paths());
+    panel.diff_viewer().set_hide_whitespace(true);
+    assert_eq!(vec!["a.rs"], panel.listed_paths());
+    panel.diff_viewer().set_hide_whitespace(false);
+
+    window.close();
 }

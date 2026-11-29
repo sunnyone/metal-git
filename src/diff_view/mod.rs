@@ -76,6 +76,8 @@ pub struct DiffViewer {
     /// Set while the check follows the saved setting, so that it does not
     /// take the diff again
     syncing_whitespace: Cell<bool>,
+    /// Told the files each time files are shown
+    shown_callbacks: RefCell<Vec<Box<dyn Fn(&[FileDiff])>>>,
 }
 
 impl DiffViewer {
@@ -142,6 +144,7 @@ impl DiffViewer {
             differ,
             target: RefCell::new(None),
             syncing_whitespace: Cell::new(false),
+            shown_callbacks: RefCell::new(Vec::new()),
         });
 
         let w = Rc::downgrade(&viewer);
@@ -175,6 +178,18 @@ impl DiffViewer {
 
     pub fn widget(&self) -> gtk::Widget {
         self.root.clone().upcast()
+    }
+
+    /// Calls `callback` with the files each time files are shown: those of a
+    /// target, and those taken again when the settings change. The files are
+    /// borrowed meanwhile, so `callback` must not change what the viewer shows.
+    pub fn connect_shown(&self, callback: impl Fn(&[FileDiff]) + 'static) {
+        self.shown_callbacks.borrow_mut().push(Box::new(callback));
+    }
+
+    #[cfg(test)]
+    pub fn set_hide_whitespace(&self, hide: bool) {
+        self.whitespace_check.set_active(hide);
     }
 
     /// Shows the diff of a target, and takes it again when the settings change.
@@ -229,6 +244,10 @@ impl DiffViewer {
         let open = diff::initially_open(&files);
         self.content.replace(Content { files, open });
         self.render();
+        let content = self.content.borrow();
+        for callback in self.shown_callbacks.borrow().iter() {
+            callback(&content.files);
+        }
     }
 
     /// Opens the file at an index of the files shown, and scrolls to it.
