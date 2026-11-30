@@ -12,11 +12,11 @@ mod syntax;
 
 pub use commit::{diff_trees, ListCommitDiffFileEntry, ListCommitDiffResult};
 pub use context::{Gap, GapButtons, Reveal, REVEAL_STEP};
-pub use differ::{DiffJob, DiffTarget, Differ, PreparedDiff};
+pub use differ::{highlight_open_files, DiffJob, DiffTarget, Differ, PreparedDiff};
 pub use emphasis::{changed_ranges, emphasize_changes};
 pub use from_git::{file_from_patch, files_from_diff, status_of, DiffSettings};
 pub use model::{
     initially_open, DiffHunk, DiffLine, FileDiff, FileStatus, LineKind, SideBySideRow,
     MAX_OPEN_FILE_LINES, MAX_OPEN_TOTAL_LINES,
 };
-pub use syntax::{Segment, Token, MAX_HIGHLIGHT_LINE_BYTES};
+pub use syntax::{FileTokens, Segment, Token, MAX_HIGHLIGHT_LINE_BYTES};

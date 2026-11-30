@@ -9,6 +9,7 @@ use super::commit::{diff_trees, list_commit_diff_files, ListCommitDiffResult};
 use super::context::read_old_content;
 use super::from_git::{files_from_diff, DiffSettings};
 use super::model::{initially_open, FileDiff};
+use super::syntax::FileTokens;
 use crate::background_task::CancelToken;
 use crate::repository_manager::RepositoryManager;
 
@@ -125,9 +126,9 @@ fn files_of(
 }
 
 /// Takes the diff of a target and gets the files that start open ready to
-/// draw, with their changed words marked and their tokens found, which are
-/// the costly parts. It holds only plain data, so that it can run on another
-/// thread, where it opens the repository again.
+/// draw plain, with their changed words marked; their tokens are found apart,
+/// by `highlight_open_files`. It holds only plain data, so that it can run on
+/// another thread, where it opens the repository again.
 pub struct DiffJob {
     work_dir: String,
     target: DiffTarget,
@@ -135,7 +136,7 @@ pub struct DiffJob {
 }
 
 /// The files of a diff, and which of them start open, as `initially_open`
-/// says. The open ones are marked and highlighted.
+/// says. The open ones have their changed words marked.
 #[derive(Debug)]
 pub struct PreparedDiff {
     pub files: Vec<FileDiff>,
@@ -147,7 +148,8 @@ impl DiffJob {
         &self.target
     }
 
-    /// Takes the diff, or gives `None` once the token is cancelled. It checks
+    /// Takes the diff, with the changed words of the files that start open
+    /// marked, or gives `None` once the token is cancelled. It checks
     /// the token between files, so that a diff nobody waits for any more stops
     /// soon.
     pub fn take_files(&self, cancel: &CancelToken) -> Result<Option<PreparedDiff>, Error> {
@@ -167,7 +169,6 @@ impl DiffJob {
             }
             if open {
                 file.emphasize();
-                file.highlight();
             }
         }
         if cancel.is_cancelled() {
@@ -175,4 +176,25 @@ impl DiffJob {
         }
         Ok(Some(PreparedDiff { files, open }))
     }
+}
+
+/// Finds the tokens of the files that start open, which is the costly part of
+/// a diff, apart from the files shown so that it can run on another thread.
+/// Gives `None` once the token is cancelled, which it checks between files.
+pub fn highlight_open_files(
+    mut files: Vec<FileDiff>,
+    open: &[bool],
+    cancel: &CancelToken,
+) -> Option<Vec<(usize, FileTokens)>> {
+    let mut tokens = Vec::new();
+    for (index, (file, &open)) in files.iter_mut().zip(open).enumerate() {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        if open {
+            file.highlight();
+            tokens.push((index, file.tokens()));
+        }
+    }
+    Some(tokens)
 }

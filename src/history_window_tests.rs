@@ -261,6 +261,7 @@ fn history_window_scenarios() {
     diff_viewer_should_show_only_the_diff_asked_for_last(&app);
     dropping_the_diff_viewer_should_stop_the_diff_on_its_way(&app);
     diff_viewer_should_look_loading_only_meanwhile(&app);
+    diff_viewer_should_color_the_files_drawn_plain_as_if_drawn_colored(&app);
 }
 
 fn should_switch_from_the_right_clicked_history_row_and_refresh_the_window(app: &gtk::Application) {
@@ -857,4 +858,37 @@ fn diff_viewer_should_look_loading_only_meanwhile(_app: &gtk::Application) {
     assert!(viewer.is_dimmed());
     drop(waiting);
     assert!(!viewer.is_dimmed());
+}
+
+fn diff_viewer_should_color_the_files_drawn_plain_as_if_drawn_colored(app: &gtk::Application) {
+    let temp_dir = TempDir::new("diff-viewer-color").unwrap();
+    let repo = Repository::init(temp_dir.path()).unwrap();
+    let old: String = (0..40)
+        .map(|i| format!("/* note\n {} */ fn f{}() {{ let s = \"日本{}\"; }}\n", i, i, i))
+        .collect();
+    let new = old
+        .replace("fn f5()", "fn g5()")
+        .replace("\"日本30\"", "\"変更30\"");
+    commit_files(&repo, &[("a.rs", &old), ("b.txt", "plain\n")]);
+    let oid = commit_files(&repo, &[("a.rs", &new), ("b.txt", "still plain\n")]);
+    let repository_manager = RepositoryManager::new();
+    repository_manager.set_work_dir_path(temp_dir.path().to_str().unwrap());
+
+    let viewer = crate::diff_view::DiffViewer::new(repository_manager.differ());
+    let window = gtk::Window::builder().application(app).build();
+    window.set_child(Some(&viewer.widget()));
+    window.present();
+
+    for layout in [app_settings::DiffLayout::Unified, app_settings::DiffLayout::Split] {
+        viewer.set_layout(layout);
+        viewer.show(&crate::diff::DiffTarget::Commit(oid));
+        wait_for_diff(&viewer);
+        let colored_later = viewer.tagged_text();
+        assert!(colored_later.contains("token-"), "{:?} has no tokens", layout);
+
+        viewer.redraw();
+        assert_eq!(viewer.tagged_text(), colored_later, "{:?}", layout);
+    }
+
+    window.close();
 }

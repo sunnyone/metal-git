@@ -5,7 +5,8 @@ extern crate tempdir;
 use git2::{Oid, Repository, Signature};
 use metal_git::background_task::CancelToken;
 use metal_git::diff::{
-	DiffSettings, DiffTarget, Differ, FileDiff, FileStatus, LineKind, MAX_OPEN_FILE_LINES,
+	highlight_open_files, DiffSettings, DiffTarget, Differ, FileDiff, FileStatus, LineKind,
+	MAX_OPEN_FILE_LINES,
 };
 use metal_git::repository_manager::RepositoryManager;
 use std::fs;
@@ -162,7 +163,7 @@ pub fn hiding_whitespace_leaves_a_file_whose_whitespace_alone_changed_with_no_hu
 }
 
 #[test]
-pub fn a_job_gets_the_open_files_marked_and_highlighted() {
+pub fn a_job_gets_the_open_files_marked_and_their_tokens_are_found_apart() {
 	let fixture = Fixture::new();
 	fixture.commit(&[("a.rs", "fn one() {}\n")]);
 	let large: String = (0..=MAX_OPEN_FILE_LINES).map(|i| format!("let x{} = 1;\n", i)).collect();
@@ -170,18 +171,42 @@ pub fn a_job_gets_the_open_files_marked_and_highlighted() {
 
 	let job = fixture.differ.job(&DiffTarget::Commit(oid), DiffSettings::default());
 	// The job holds only plain data, so that it can run on another thread
-	let prepared = std::thread::spawn(move || job.take_files(&CancelToken::default()))
+	let mut prepared = std::thread::spawn(move || job.take_files(&CancelToken::default()))
 		.join()
 		.unwrap()
 		.unwrap()
 		.unwrap();
 
 	assert_eq!(vec![true, false], prepared.open);
-	let small = &prepared.files[0];
-	assert!(small.emphasized && small.highlighted);
+	// Marked to draw at once, but not highlighted, which is the costly part
+	assert!(prepared.files[0].emphasized);
+	assert!(!prepared.files[0].highlighted);
+
+	let tokens = highlight_open_files(prepared.files.clone(), &prepared.open, &CancelToken::default()).unwrap();
+	// Only of the file that starts open
+	let indices: Vec<usize> = tokens.iter().map(|(index, _)| *index).collect();
+	assert_eq!(vec![0], indices);
+	let (_, file_tokens) = tokens.into_iter().next().unwrap();
+	let small = &mut prepared.files[0];
+	assert!(small.set_tokens(file_tokens));
 	assert!(small.hunks.iter().flat_map(|h| &h.lines).any(|l| !l.syntax.is_empty()));
-	// A file that starts closed is left until it is opened
-	assert!(!prepared.files[1].highlighted);
+}
+
+#[test]
+pub fn finding_tokens_stops_once_cancelled() {
+	let fixture = Fixture::new();
+	fixture.commit(&[("a.rs", "fn one() {}\n")]);
+	let oid = fixture.commit(&[("a.rs", "fn two() {}\n")]);
+	let prepared = fixture
+		.differ
+		.job(&DiffTarget::Commit(oid), DiffSettings::default())
+		.take_files(&CancelToken::default())
+		.unwrap()
+		.unwrap();
+	let cancel = CancelToken::default();
+	cancel.cancel();
+
+	assert!(highlight_open_files(prepared.files, &prepared.open, &cancel).is_none());
 }
 
 #[test]
