@@ -258,6 +258,9 @@ fn history_window_scenarios() {
     commit_diff_panel_should_list_the_files_of_the_diff_shown(&app);
     commit_diff_panel_should_be_kept_by_the_widget_tree(&app);
     commit_diff_panel_should_take_the_diff_only_while_it_is_shown(&app);
+    diff_viewer_should_show_only_the_diff_asked_for_last(&app);
+    dropping_the_diff_viewer_should_stop_the_diff_on_its_way(&app);
+    diff_viewer_should_look_loading_only_meanwhile(&app);
 }
 
 fn should_switch_from_the_right_clicked_history_row_and_refresh_the_window(app: &gtk::Application) {
@@ -600,6 +603,15 @@ fn choosing_a_commit_should_set_the_history_state(app: &gtk::Application) {
     history_window.window.close();
 }
 
+/// Runs the main loop until the diff asked for last has come and is shown.
+fn wait_for_diff(viewer: &crate::diff_view::DiffViewer) {
+    let context = gtk::glib::MainContext::default();
+    while viewer.is_loading() {
+        context.iteration(true);
+    }
+    while context.iteration(false) {}
+}
+
 fn commit_files(repo: &Repository, files: &[(&str, &str)]) -> git2::Oid {
     let mut builder = repo.treebuilder(None).unwrap();
     for (name, content) in files {
@@ -633,14 +645,18 @@ fn commit_diff_panel_should_list_the_files_of_the_diff_shown(app: &gtk::Applicat
 
     // A deleted file is listed by its path, as on its head line in the diff
     history_state.select_commit(Some(changed));
+    wait_for_diff(panel.test_diff_viewer());
     assert_eq!(vec!["a.rs", "b.rs", "c.rs"], panel.listed_paths());
 
     // The list follows the diff when it is taken again for other settings
     history_state.select_commit(Some(spaced));
+    wait_for_diff(panel.test_diff_viewer());
     assert_eq!(vec!["a.rs"], panel.listed_paths());
     panel.test_diff_viewer().set_hide_whitespace(true);
+    wait_for_diff(panel.test_diff_viewer());
     assert_eq!(vec!["a.rs"], panel.listed_paths());
     panel.test_diff_viewer().set_hide_whitespace(false);
+    wait_for_diff(panel.test_diff_viewer());
 
     window.close();
 }
@@ -665,7 +681,7 @@ fn commit_diff_panel_should_be_kept_by_the_widget_tree(app: &gtk::Application) {
 
     // Nothing but the window holds the panel, which still follows the history
     history_state.select_commit(Some(changed));
-    while gtk::glib::MainContext::default().iteration(false) {}
+    wait_for_diff(weak.upgrade().unwrap().test_diff_viewer());
     assert_eq!(vec!["a.rs"], weak.upgrade().unwrap().listed_paths());
 
     window.close();
@@ -694,34 +710,151 @@ fn commit_diff_panel_should_take_the_diff_only_while_it_is_shown(app: &gtk::Appl
 
     // On the "Commit" tab, choosing a commit takes no diff
     history_state.select_commit(Some(first));
-    assert_eq!(None, panel.shown_oid());
+    assert_eq!(None, panel.requested_commit());
     assert!(panel.listed_paths().is_empty());
 
     // Showing the "Diff" tab takes the diff of the commit chosen by then
     notebook.set_current_page(Some(1));
     pump();
-    assert_eq!(Some(first), panel.shown_oid());
+    assert_eq!(Some(first), panel.requested_commit());
+    wait_for_diff(panel.test_diff_viewer());
     assert_eq!(vec!["a.rs"], panel.listed_paths());
 
     // While it is shown, choosing another commit shows it at once
     history_state.select_commit(Some(second));
-    assert_eq!(Some(second), panel.shown_oid());
+    assert_eq!(Some(second), panel.requested_commit());
+    wait_for_diff(panel.test_diff_viewer());
     assert_eq!(vec!["b.rs"], panel.listed_paths());
 
     // Hidden again, the diff stays as it is until the tab is shown again
     notebook.set_current_page(Some(0));
     pump();
     history_state.select_commit(Some(first));
-    assert_eq!(Some(second), panel.shown_oid());
+    assert_eq!(Some(second), panel.requested_commit());
     notebook.set_current_page(Some(1));
     pump();
-    assert_eq!(Some(first), panel.shown_oid());
+    assert_eq!(Some(first), panel.requested_commit());
+
+    // Hidden before the diff comes: it is left to come, and replaced once the
+    // tab is shown again if another commit was chosen meanwhile
+    wait_for_diff(panel.test_diff_viewer());
+    assert_eq!(vec!["a.rs"], panel.listed_paths());
+    history_state.select_commit(Some(second));
+    assert!(panel.test_diff_viewer().is_loading());
+    notebook.set_current_page(Some(0));
+    history_state.select_commit(Some(first));
+    wait_for_diff(panel.test_diff_viewer());
+    assert_eq!(vec!["b.rs"], panel.listed_paths());
+    notebook.set_current_page(Some(1));
+    pump();
+    assert_eq!(Some(first), panel.requested_commit());
+    wait_for_diff(panel.test_diff_viewer());
+    assert_eq!(vec!["a.rs"], panel.listed_paths());
+
+    // Chosen back while hidden, the same commit is not taken again
+    history_state.select_commit(Some(second));
+    notebook.set_current_page(Some(0));
+    history_state.select_commit(Some(first));
+    history_state.select_commit(Some(second));
+    pump();
+    notebook.set_current_page(Some(1));
+    pump();
+    wait_for_diff(panel.test_diff_viewer());
+    assert_eq!(Some(second), panel.requested_commit());
+    assert_eq!(vec!["b.rs"], panel.listed_paths());
+
+    // "Hide whitespace" saved by another window while the panel was hidden is
+    // followed once it is shown again, and the diff shown is taken again
+    wait_for_diff(panel.test_diff_viewer());
+    notebook.set_current_page(Some(0));
+    pump();
+    app_settings::save_hide_whitespace(&app_settings::whitespace_path(), true).unwrap();
+    notebook.set_current_page(Some(1));
+    pump();
+    assert!(panel.test_diff_viewer().hides_whitespace());
+    assert!(panel.test_diff_viewer().is_loading());
+    wait_for_diff(panel.test_diff_viewer());
+    panel.test_diff_viewer().set_hide_whitespace(false);
+    wait_for_diff(panel.test_diff_viewer());
 
     // A commit with no parent has no diff, which the panel says in place of one
+    wait_for_diff(panel.test_diff_viewer());
     history_state.select_commit(Some(root));
+    wait_for_diff(panel.test_diff_viewer());
     assert!(panel.listed_paths().is_empty());
     let summary = panel.test_diff_viewer().summary();
     assert!(summary.starts_with("No diff to show"), "{}", summary);
 
     window.close();
+}
+
+fn diff_viewer_should_show_only_the_diff_asked_for_last(app: &gtk::Application) {
+    let temp_dir = TempDir::new("diff-viewer").unwrap();
+    let repo = Repository::init(temp_dir.path()).unwrap();
+    commit_files(&repo, &[("a.rs", "fn a() {}\n")]);
+    let one_file = commit_files(&repo, &[("a.rs", "fn b() {}\n")]);
+    let two_files = commit_files(&repo, &[("a.rs", "fn c() {}\n"), ("b.rs", "fn d() {}\n")]);
+    let repository_manager = RepositoryManager::new();
+    repository_manager.set_work_dir_path(temp_dir.path().to_str().unwrap());
+
+    let viewer = crate::diff_view::DiffViewer::new(repository_manager.differ());
+    let window = gtk::Window::builder().application(app).build();
+    window.set_child(Some(&viewer.widget()));
+    window.present();
+    let shown = Rc::new(RefCell::new(Vec::new()));
+    {
+        let shown = shown.clone();
+        viewer.connect_shown(move |files| shown.borrow_mut().push(files.len()));
+    }
+
+    viewer.show(&crate::diff::DiffTarget::Commit(one_file));
+    viewer.show(&crate::diff::DiffTarget::Commit(two_files));
+    // Nothing is shown before the diff comes
+    assert!(viewer.is_loading());
+    assert!(shown.borrow().is_empty());
+
+    wait_for_diff(&viewer);
+
+    // The first diff, asked for before the second came, is dropped
+    assert_eq!(vec![2], *shown.borrow());
+    assert!(viewer.summary().starts_with("2 files"), "{}", viewer.summary());
+
+    window.close();
+}
+
+fn dropping_the_diff_viewer_should_stop_the_diff_on_its_way(_app: &gtk::Application) {
+    let temp_dir = TempDir::new("diff-viewer-drop").unwrap();
+    let repo = Repository::init(temp_dir.path()).unwrap();
+    commit_files(&repo, &[("a.rs", "fn a() {}\n")]);
+    let changed = commit_files(&repo, &[("a.rs", "fn b() {}\n")]);
+    let repository_manager = RepositoryManager::new();
+    repository_manager.set_work_dir_path(temp_dir.path().to_str().unwrap());
+
+    let viewer = crate::diff_view::DiffViewer::new(repository_manager.differ());
+    viewer.show(&crate::diff::DiffTarget::Commit(changed));
+    assert!(viewer.is_loading());
+    let weak = Rc::downgrade(&viewer);
+
+    // The task waiting for the diff keeps the viewer only weakly, so that
+    // dropping it drops its `PendingDiff`, which stops the diff
+    drop(viewer);
+    assert!(weak.upgrade().is_none());
+    // The task, woken, ends without touching the viewer
+    while gtk::glib::MainContext::default().iteration(false) {}
+}
+
+fn diff_viewer_should_look_loading_only_meanwhile(_app: &gtk::Application) {
+    use futures::{future, FutureExt};
+    let viewer = crate::diff_view::DiffViewer::new(RepositoryManager::new().differ());
+
+    let dimmed = viewer.test_with_loading(async { viewer.is_dimmed() }).now_or_never();
+    assert_eq!(Some(true), dimmed);
+    assert!(!viewer.is_dimmed());
+
+    // Dropped halfway, as when another diff is asked for
+    let mut waiting = Box::pin(viewer.test_with_loading(future::pending::<()>()));
+    assert!(waiting.as_mut().now_or_never().is_none());
+    assert!(viewer.is_dimmed());
+    drop(waiting);
+    assert!(!viewer.is_dimmed());
 }

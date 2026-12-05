@@ -214,10 +214,8 @@ impl CommitWindow {
 
                 let file = commit_window.get_single_selected_file(list_box, TreeType::WorkDir);
                 if let Some(file) = file {
-                    dialog_when_error!(
-                        "Failed to diff: {:?}",
-                        commit_window.work_tree_files_selected(&file)
-                    );
+                    // A diff that cannot be taken says why in the viewer
+                    commit_window.work_tree_files_selected(&file);
                 }
             });
 
@@ -230,10 +228,8 @@ impl CommitWindow {
 
                 let file = commit_window.get_single_selected_file(list_box, TreeType::Index);
                 if let Some(file) = file {
-                    dialog_when_error!(
-                        "Failed to diff: {:?}",
-                        commit_window.index_files_selected(&file)
-                    );
+                    // A diff that cannot be taken says why in the viewer
+                    commit_window.index_files_selected(&file);
                 }
             });
 
@@ -612,14 +608,14 @@ impl CommitWindow {
         );
     }
 
-    pub fn work_tree_files_selected(&self, filename: &str) -> Result<(), Error> {
+    pub fn work_tree_files_selected(&self, filename: &str) {
         self.diff_viewer
-            .show(&DiffTarget::WorkTree(filename.to_string()))
+            .show(&DiffTarget::WorkTree(filename.to_string()));
     }
 
-    pub fn index_files_selected(&self, filename: &str) -> Result<(), Error> {
+    pub fn index_files_selected(&self, filename: &str) {
         self.diff_viewer
-            .show(&DiffTarget::Index(filename.to_string()))
+            .show(&DiffTarget::Index(filename.to_string()));
     }
 
     pub fn connect_commited<F>(&self, callback: F)

@@ -1,4 +1,3 @@
-use git2::Oid;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -11,15 +10,13 @@ use crate::repository_manager::RepositoryManager;
 
 mod imp {
     use super::*;
-    use std::cell::{Cell, OnceCell};
+    use std::cell::OnceCell;
 
     #[derive(Default)]
     pub struct CommitDiffPanel {
         pub diff_list_box: gtk::ListBox,
         pub diff_viewer: OnceCell<Rc<DiffViewer>>,
         pub history_state: OnceCell<Rc<HistoryState>>,
-        /// The commit whose diff the panel shows, or tried to
-        pub shown_oid: Cell<Option<Oid>>,
     }
 
     #[glib::object_subclass]
@@ -114,9 +111,11 @@ impl CommitDiffPanel {
         });
     }
 
-    /// Shows the diff of the chosen commit, unless it is shown already. Taking
-    /// a diff is costly, so nothing is done while the panel is hidden, as when
-    /// the "Commit" tab is chosen; it is done once the panel is shown.
+    /// Shows the diff of the chosen commit, unless the viewer shows it or is
+    /// taking it already. Taking a diff is costly, so nothing is done while the
+    /// panel is hidden, as when the "Commit" tab is chosen; it is done once the
+    /// panel is shown. A diff still on its way when the panel is hidden is left
+    /// to come, as it is replaced then if another commit was chosen meanwhile.
     fn show_selected(&self) {
         if !self.is_mapped() {
             return;
@@ -124,17 +123,12 @@ impl CommitDiffPanel {
         let Some(oid) = self.history_state().selected_commit() else {
             return;
         };
-        let shown_oid = &self.imp().shown_oid;
-        if shown_oid.get() == Some(oid) {
-            return;
-        }
-        // Set first, so that a commit whose diff cannot be taken is not tried
-        // each time the panel is shown
-        shown_oid.set(Some(oid));
-        if let Err(err) = self.diff_viewer().show(&DiffTarget::Commit(oid)) {
-            // Such as for a commit with no parent
-            self.diff_viewer()
-                .show_message(&format!("No diff to show: {}", err.message()));
+        let target = DiffTarget::Commit(oid);
+        if self.diff_viewer().requested().as_ref() != Some(&target) {
+            self.diff_viewer().show(&target);
+        } else {
+            // "Hide whitespace" may have changed in another window meanwhile
+            self.diff_viewer().follow_saved_settings();
         }
     }
 
@@ -173,9 +167,13 @@ impl CommitDiffPanel {
         }
     }
 
+    /// The commit the viewer shows or is taking.
     #[cfg(test)]
-    pub fn shown_oid(&self) -> Option<Oid> {
-        self.imp().shown_oid.get()
+    pub fn requested_commit(&self) -> Option<git2::Oid> {
+        match self.diff_viewer().requested() {
+            Some(DiffTarget::Commit(oid)) => Some(oid),
+            _ => None,
+        }
     }
 
     #[cfg(test)]

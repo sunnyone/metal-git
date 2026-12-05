@@ -3,7 +3,10 @@ extern crate metal_git;
 extern crate tempdir;
 
 use git2::{Oid, Repository, Signature};
-use metal_git::diff::{DiffSettings, DiffTarget, Differ, FileDiff, FileStatus, LineKind};
+use metal_git::background_task::CancelToken;
+use metal_git::diff::{
+	DiffSettings, DiffTarget, Differ, FileDiff, FileStatus, LineKind, MAX_OPEN_FILE_LINES,
+};
 use metal_git::repository_manager::RepositoryManager;
 use std::fs;
 use std::path::Path;
@@ -156,4 +159,54 @@ pub fn hiding_whitespace_leaves_a_file_whose_whitespace_alone_changed_with_no_hu
 	assert!(!shown[0].whitespace_ignored);
 	assert_eq!(0, hidden[0].hunks.len());
 	assert!(hidden[0].whitespace_ignored);
+}
+
+#[test]
+pub fn a_job_gets_the_open_files_marked_and_highlighted() {
+	let fixture = Fixture::new();
+	fixture.commit(&[("a.rs", "fn one() {}\n")]);
+	let large: String = (0..=MAX_OPEN_FILE_LINES).map(|i| format!("let x{} = 1;\n", i)).collect();
+	let oid = fixture.commit(&[("a.rs", "fn two() {}\n"), ("b.rs", &large)]);
+
+	let job = fixture.differ.job(&DiffTarget::Commit(oid), DiffSettings::default());
+	// The job holds only plain data, so that it can run on another thread
+	let prepared = std::thread::spawn(move || job.take_files(&CancelToken::default()))
+		.join()
+		.unwrap()
+		.unwrap()
+		.unwrap();
+
+	assert_eq!(vec![true, false], prepared.open);
+	let small = &prepared.files[0];
+	assert!(small.emphasized && small.highlighted);
+	assert!(small.hunks.iter().flat_map(|h| &h.lines).any(|l| !l.syntax.is_empty()));
+	// A file that starts closed is left until it is opened
+	assert!(!prepared.files[1].highlighted);
+}
+
+#[test]
+pub fn a_cancelled_job_gives_nothing() {
+	let fixture = Fixture::new();
+	fixture.commit(&[("a.rs", "fn one() {}\n")]);
+	let oid = fixture.commit(&[("a.rs", "fn two() {}\n")]);
+
+	let job = fixture.differ.job(&DiffTarget::Commit(oid), DiffSettings::default());
+	let cancel = CancelToken::default();
+	cancel.cancel();
+
+	assert!(job.take_files(&cancel).unwrap().is_none());
+}
+
+#[test]
+pub fn a_job_cancelled_before_it_runs_does_not_take_the_diff() {
+	let fixture = Fixture::new();
+	// A commit with no parent: taking its diff fails, so a job that took it
+	// would give the error rather than nothing
+	let root = fixture.commit(&[("a.rs", "fn one() {}\n")]);
+
+	let job = fixture.differ.job(&DiffTarget::Commit(root), DiffSettings::default());
+	let cancel = CancelToken::default();
+	cancel.cancel();
+
+	assert!(matches!(job.take_files(&cancel), Ok(None)));
 }
