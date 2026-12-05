@@ -179,3 +179,35 @@ pub fn segments_of_an_empty_line_are_none() {
 	};
 	assert!(line.segments().is_empty());
 }
+
+#[test]
+pub fn tokens_found_on_a_copy_color_the_file_alike() {
+	let old = "/* a\n comment */\nfn a() {}\nlet s = \"x\";\n";
+	let new = "/* a\n comment */\nfn b() {}\nlet s = \"x\";\n";
+	let mut file = diff_named("a.rs", old, new);
+	let mut copy = file.clone();
+	copy.highlight();
+
+	assert!(file.set_tokens(copy.tokens()));
+
+	assert!(file.highlighted);
+	let syntax = |f: &FileDiff| -> Vec<_> {
+		f.hunks.iter().flat_map(|h| &h.lines).map(|l| l.syntax.clone()).collect()
+	};
+	assert_eq!(syntax(&copy), syntax(&file));
+}
+
+#[test]
+pub fn tokens_found_before_revealing_lines_do_not_fit_after() {
+	let old: String = (0..30).map(|i| format!("let a{} = {};\n", i, i)).collect();
+	let new = old.replace("let a15 = 15;", "let a15 = 0;");
+	let mut file = diff_named("a.rs", &old, &new);
+	file.old_content = Some(old.lines().map(|l| l.to_string()).collect());
+	let mut copy = file.clone();
+	copy.highlight();
+
+	assert!(file.reveal(0, Reveal::All));
+
+	assert!(!file.set_tokens(copy.tokens()));
+	assert!(!file.highlighted);
+}

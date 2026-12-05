@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::diff_text_view::{DiffTextView, Expander, Row, RowRecorder};
-use crate::diff::{DiffLine, FileDiff, FileStatus, Gap, GapButtons, LineKind, Reveal, Token};
+use crate::diff::{DiffHunk, DiffLine, FileDiff, FileStatus, Gap, GapButtons, LineKind, Reveal, Token};
 
 const BASE: &str = "base";
 pub const FILE_HEADER: &str = "file-header";
@@ -314,6 +314,40 @@ pub struct FileSlot {
     pub body: String,
     /// The lines of a closed file are inserted only when it is opened
     pub loaded: bool,
+    /// Where the lines of the file are, to color them once their tokens come
+    pub content_rows: Vec<ContentRow>,
+}
+
+/// Where a line of a file is in a buffer: the index of its hunk and its index
+/// in the hunk, then its line in the buffer counted from the start of the
+/// lines of the file, which stays when the files before open or close.
+pub type ContentRow = (usize, usize, i32);
+
+/// The index of a line of a hunk, from a reference to it.
+pub fn line_index(hunk: &DiffHunk, line: &DiffLine) -> usize {
+    let start = hunk.lines.as_ptr() as usize;
+    (line as *const DiffLine as usize - start) / std::mem::size_of::<DiffLine>()
+}
+
+/// Colors the tokens of the lines of a file, which were inserted plain before
+/// their tokens were found.
+pub fn color_file_body(buffer: &gtk::TextBuffer, slot: &FileSlot, file: &FileDiff) {
+    if !slot.loaded {
+        return;
+    }
+    let base = file_body_iter(buffer, slot).line();
+    for &(hunk_index, line_index, row) in &slot.content_rows {
+        let Some(line) = file.hunks.get(hunk_index).and_then(|h| h.lines.get(line_index)) else {
+            continue;
+        };
+        for (range, token) in &line.syntax {
+            let start = buffer.iter_at_line_index(base + row, range.start as i32);
+            let end = buffer.iter_at_line_index(base + row, range.end as i32);
+            if let (Some(start), Some(end)) = (start, end) {
+                buffer.apply_tag_by_name(token_tag_name(*token), &start, &end);
+            }
+        }
+    }
 }
 
 /// Inserts the head line of a file, which opens and closes the file when clicked.
@@ -343,6 +377,7 @@ pub fn insert_file_head(
         head,
         body,
         loaded: false,
+        content_rows: Vec::new(),
     }
 }
 

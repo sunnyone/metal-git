@@ -7,7 +7,7 @@ mod split;
 mod text;
 mod unified;
 
-use futures::future;
+use futures::future::{self, OptionFuture};
 use gtk::glib;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -16,7 +16,8 @@ use std::rc::Rc;
 
 use crate::app_settings::{self, DiffLayout};
 use crate::diff::{
-    DiffSettings, DiffTarget, Differ, FileDiff, FileStatus, LineKind, PreparedDiff, Reveal,
+    DiffSettings, DiffTarget, Differ, FileDiff, FileStatus, FileTokens, LineKind, PreparedDiff,
+    Reveal,
 };
 use loading::{wait_up_to, Ensure, PendingDiff, Waited, SLOW_DELAY};
 use split::SplitView;
@@ -64,6 +65,15 @@ pub fn status_badge_markup(status: FileStatus) -> String {
 struct Content {
     files: Vec<FileDiff>,
     open: Vec<bool>,
+    /// Whether the tokens of a file are still being found on another thread.
+    /// Such a file is drawn plain, and colored when they come.
+    awaiting_tokens: Vec<bool>,
+}
+
+impl Content {
+    fn awaits_tokens(&self, file_index: usize) -> bool {
+        self.awaiting_tokens.get(file_index).copied().unwrap_or(false)
+    }
 }
 
 type SharedContent = Rc<RefCell<Content>>;
@@ -233,6 +243,49 @@ impl DiffViewer {
         self.summary.text().to_string()
     }
 
+    /// The text of the buffers of the layout shown, with the names of the tags
+    /// of each character, a line per run of characters with the same tags.
+    #[cfg(test)]
+    pub fn tagged_text(&self) -> String {
+        let buffers = match self.layout() {
+            DiffLayout::Unified => self.unified.buffers(),
+            DiffLayout::Split => self.split.buffers(),
+        };
+        let mut out = String::new();
+        for buffer in buffers {
+            let mut iter = buffer.start_iter();
+            let mut last: Option<Vec<String>> = None;
+            while !iter.is_end() {
+                let mut tags: Vec<String> = iter
+                    .tags()
+                    .iter()
+                    .filter_map(|tag| tag.name().map(|n| n.to_string()))
+                    .collect();
+                tags.sort();
+                if last.as_ref() != Some(&tags) {
+                    out.push_str(&format!("\n{:?}: ", tags));
+                    last = Some(tags);
+                }
+                out.push(iter.char());
+                iter.forward_char();
+            }
+            out.push_str("\n---\n");
+        }
+        out
+    }
+
+    /// Draws the files again, with the tokens found by now.
+    #[cfg(test)]
+    pub fn redraw(&self) {
+        self.render();
+    }
+
+    #[cfg(test)]
+    pub fn set_layout(&self, layout: DiffLayout) {
+        self.layout_dropdown
+            .set_selected(LAYOUTS.iter().position(|l| *l == layout).unwrap() as u32);
+    }
+
     #[cfg(test)]
     pub fn set_hide_whitespace(&self, hide: bool) {
         self.whitespace_check.set_active(hide);
@@ -312,9 +365,10 @@ impl DiffViewer {
         }
     }
 
-    /// Takes the diff of a target and shows it. The diff asked for before, if
-    /// still on its way, stops: its `PendingDiff` is dropped when this one
-    /// replaces it.
+    /// Takes the diff of a target and shows it: its files, drawn plain, then
+    /// their tokens, which color them. The diff asked for before, if still on
+    /// its way, stops, its tokens too: its `PendingDiff` is dropped when this
+    /// one replaces it.
     fn load(self: &Rc<Self>, target: DiffTarget) {
         let diff = loading::take_diff(self.differ.job(&target, self.settings()));
         let look = self.loading_look();
@@ -328,8 +382,14 @@ impl DiffViewer {
                 Waited::Ready(result) => result,
                 Waited::Pending(rest) => look.with_loading(rest).await,
             };
+            // Found on another thread while the files are drawn plain
+            let tokens = result.as_ref().ok().map(loading::find_tokens);
             if let Some(viewer) = viewer.upgrade() {
-                viewer.finish_loading(result);
+                viewer.show_result(result);
+            }
+            let tokens = OptionFuture::from(tokens).await.flatten();
+            if let Some(viewer) = viewer.upgrade() {
+                viewer.finish_loading(tokens);
             }
         });
         glib::spawn_future_local(task);
@@ -343,14 +403,23 @@ impl DiffViewer {
         }
     }
 
-    /// Ends the diff on its way, showing its files, or why there are none.
-    fn finish_loading(&self, result: Result<PreparedDiff, String>) {
-        if let Some(pending) = self.pending.take() {
+    /// Shows the files of the diff on its way, drawn plain, or why there are
+    /// none. It stays on its way until the tokens of its files come.
+    fn show_result(&self, result: Result<PreparedDiff, String>) {
+        if let Some(pending) = self.pending.borrow().as_ref() {
             self.shown.replace(Some(pending.target.clone()));
         }
         match result {
             Ok(prepared) => self.show_prepared(prepared),
             Err(message) => self.show_note(&message),
+        }
+    }
+
+    /// Ends the diff on its way, coloring its files if their tokens came.
+    fn finish_loading(&self, tokens: Option<Vec<(usize, FileTokens)>>) {
+        drop(self.pending.take());
+        if let Some(tokens) = tokens {
+            self.color(tokens);
         }
     }
 
@@ -371,9 +440,38 @@ impl DiffViewer {
     fn show_prepared(&self, prepared: PreparedDiff) {
         let PreparedDiff { files, open } = prepared;
         self.summary.set_text(&summary_text(&files));
-        self.content.replace(Content { files, open });
+        // The tokens of the files that start open come later
+        let awaiting_tokens = open.clone();
+        self.content.replace(Content {
+            files,
+            open,
+            awaiting_tokens,
+        });
         self.render();
         self.tell_shown();
+    }
+
+    /// Colors the files drawn plain with the tokens found for them. A file
+    /// whose lines changed in the meantime, by revealing unchanged lines, was
+    /// highlighted when it was drawn again, so it keeps those tokens.
+    fn color(&self, tokens: Vec<(usize, FileTokens)>) {
+        let layout = self.layout();
+        for (file_index, file_tokens) in tokens {
+            let colored = {
+                let mut content = self.content.borrow_mut();
+                if !content.awaits_tokens(file_index) {
+                    continue;
+                }
+                content.awaiting_tokens[file_index] = false;
+                content.files[file_index].set_tokens(file_tokens)
+            };
+            if colored {
+                match layout {
+                    DiffLayout::Unified => self.unified.color_file(file_index),
+                    DiffLayout::Split => self.split.color_file(file_index),
+                }
+            }
+        }
     }
 
     /// Shows a message in place of the summary and no files.
@@ -418,6 +516,11 @@ impl DiffViewer {
             }
             if !file.reveal(before_hunk, how) {
                 return Ok(());
+            }
+            // Its lines changed, so it is highlighted again when it is drawn,
+            // and the tokens on their way no longer fit
+            if let Some(awaits) = content.awaiting_tokens.get_mut(file_index) {
+                *awaits = false;
             }
         }
         match self.layout() {

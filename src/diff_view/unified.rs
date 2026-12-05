@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use super::diff_text_view::{DiffTextView, Expander, Row, RowRecorder};
 use super::gutter::{Columns, LineNumberGutter};
-use super::text::{self, FileSlot, Folds, Links, RevealFileGap};
+use super::text::{self, ContentRow, FileSlot, Folds, Links, RevealFileGap};
 use super::SharedContent;
 use crate::diff::{FileDiff, Gap};
 
@@ -78,8 +78,11 @@ impl UnifiedView {
             let mut slot = text::insert_file_head(&self.folds, &mut iter, file, open);
             if open {
                 file.emphasize();
-                file.highlight();
-                self.insert_body(&mut iter, &mut rows, file_index, file, &slot.body);
+                if !content.awaiting_tokens.get(file_index).copied().unwrap_or(false) {
+                    file.highlight();
+                }
+                slot.content_rows =
+                    self.insert_body(&mut iter, &mut rows, file_index, file, &slot.body);
                 slot.loaded = true;
             }
             slots.push(slot);
@@ -150,16 +153,19 @@ impl UnifiedView {
         slot.loaded = true;
 
         let mut content = self.content.borrow_mut();
+        let awaits_tokens = content.awaits_tokens(file_index);
         let file = &mut content.files[file_index];
         file.emphasize();
-        file.highlight();
+        if !awaits_tokens {
+            file.highlight();
+        }
 
         let buffer = self.view.buffer();
         let mut iter = text::file_body_iter(&buffer, slot);
         let start_line = iter.line() as usize;
         let start_offset = iter.offset();
         let mut rows = RowRecorder::default();
-        self.insert_body(&mut iter, &mut rows, file_index, file, &slot.body);
+        slot.content_rows = self.insert_body(&mut iter, &mut rows, file_index, file, &slot.body);
         let end_line = iter.line() as usize;
 
         text::finish_file_body(&buffer, &buffer.iter_at_offset(start_offset), &iter);
@@ -168,8 +174,22 @@ impl UnifiedView {
         self.gutter.refresh();
     }
 
+    #[cfg(test)]
+    pub fn buffers(&self) -> Vec<gtk::TextBuffer> {
+        vec![self.view.buffer()]
+    }
+
+    /// Colors the lines of a file that were drawn before its tokens came.
+    pub fn color_file(&self, file_index: usize) {
+        let slots = self.slots.borrow();
+        let content = self.content.borrow();
+        if let (Some(slot), Some(file)) = (slots.get(file_index), content.files.get(file_index)) {
+            text::color_file_body(&self.view.buffer(), slot, file);
+        }
+    }
+
     /// Inserts the hunks of a file, all carrying the `file_body` tag, with the
-    /// gaps between them.
+    /// gaps between them, and returns where its lines went.
     fn insert_body(
         &self,
         iter: &mut gtk::TextIter,
@@ -177,8 +197,10 @@ impl UnifiedView {
         file_index: usize,
         file: &FileDiff,
         file_body: &str,
-    ) {
+    ) -> Vec<ContentRow> {
         let buffer = self.view.buffer();
+        let body_start = iter.line();
+        let mut content_rows = Vec::new();
         if let Some(note) = text::body_note(file) {
             text::insert(
                 &buffer,
@@ -186,7 +208,7 @@ impl UnifiedView {
                 note,
                 &[text::NOTE, text::FILE_BODY, file_body],
             );
-            return;
+            return content_rows;
         }
 
         let reveal = self
@@ -220,7 +242,8 @@ impl UnifiedView {
                 insert_show_all(iter, gap);
             }
 
-            for line in &hunk.lines {
+            for (line_index, line) in hunk.lines.iter().enumerate() {
+                content_rows.push((hunk_index, line_index, iter.line() - body_start));
                 let (line_tag, _) = text::line_tags(line.kind);
                 let mut tags = vec![text::FILE_BODY, file_body, body.as_str()];
                 tags.extend(line_tag);
@@ -233,5 +256,6 @@ impl UnifiedView {
             text::insert_trailing_gap(rows, iter, gap.1, &body_tags);
             insert_show_all(iter, gap);
         }
+        content_rows
     }
 }

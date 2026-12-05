@@ -261,6 +261,45 @@ impl FileDiff {
     }
 }
 
+/// The tokens of the lines of a file, by hunk and then by line, found apart
+/// from the file shown so that they can be found on another thread.
+#[derive(Clone, Debug)]
+pub struct FileTokens(Vec<Vec<Vec<(Range<usize>, Token)>>>);
+
+impl FileDiff {
+    /// The tokens found for the lines, as `highlight` left them.
+    pub fn tokens(&self) -> FileTokens {
+        FileTokens(
+            self.hunks
+                .iter()
+                .map(|hunk| hunk.lines.iter().map(|line| line.syntax.clone()).collect())
+                .collect(),
+        )
+    }
+
+    /// Gives the lines the tokens found for them elsewhere, as if `highlight`
+    /// found them. Gives false and leaves the file as it is if its lines are
+    /// no longer the ones they were found for, as after `reveal`.
+    pub fn set_tokens(&mut self, tokens: FileTokens) -> bool {
+        let fits = self.hunks.len() == tokens.0.len()
+            && self
+                .hunks
+                .iter()
+                .zip(&tokens.0)
+                .all(|(hunk, lines)| hunk.lines.len() == lines.len());
+        if !fits {
+            return false;
+        }
+        for (hunk, lines) in self.hunks.iter_mut().zip(tokens.0) {
+            for (line, syntax) in hunk.lines.iter_mut().zip(lines) {
+                line.syntax = syntax;
+            }
+        }
+        self.highlighted = true;
+        true
+    }
+}
+
 /// A part of the content of a line with one look: whether it changed within
 /// its line pair, and its kind of token if it has one.
 #[derive(Clone, Debug, PartialEq, Eq)]

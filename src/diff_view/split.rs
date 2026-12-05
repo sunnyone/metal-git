@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use super::diff_text_view::{DiffTextView, Expander, Row, RowRecorder};
 use super::gutter::{Columns, LineNumberGutter};
-use super::text::{self, FileSlot, Folds, Links, RevealFileGap};
+use super::text::{self, ContentRow, FileSlot, Folds, Links, RevealFileGap};
 use super::SharedContent;
 use crate::diff::{DiffLine, FileDiff, Gap};
 
@@ -290,8 +290,10 @@ impl SplitView {
                 .insert_file_head(&mut new_iter, &mut new_rows, file, open);
             if open {
                 file.emphasize();
-                file.highlight();
-                self.insert_body(
+                if !content.awaiting_tokens.get(file_index).copied().unwrap_or(false) {
+                    file.highlight();
+                }
+                (old_slot.content_rows, new_slot.content_rows) = self.insert_body(
                     (&mut old_iter, &mut new_iter),
                     (&mut old_rows, &mut new_rows),
                     &heights,
@@ -352,9 +354,12 @@ impl SplitView {
         new_slot.loaded = true;
 
         let mut content = self.content.borrow_mut();
+        let awaits_tokens = content.awaits_tokens(file_index);
         let file = &mut content.files[file_index];
         file.emphasize();
-        file.highlight();
+        if !awaits_tokens {
+            file.highlight();
+        }
 
         let old_buffer = self.old.view.buffer();
         let new_buffer = self.new.view.buffer();
@@ -368,7 +373,7 @@ impl SplitView {
             LineHeights::new(&self.old.view),
             LineHeights::new(&self.new.view),
         );
-        self.insert_body(
+        (old_slot.content_rows, new_slot.content_rows) = self.insert_body(
             (&mut old_iter, &mut new_iter),
             (&mut old_rows, &mut new_rows),
             &heights,
@@ -381,8 +386,25 @@ impl SplitView {
         self.new.finish_load(new_start, &new_iter, new_rows);
     }
 
+    #[cfg(test)]
+    pub fn buffers(&self) -> Vec<gtk::TextBuffer> {
+        vec![self.old.view.buffer(), self.new.view.buffer()]
+    }
+
+    /// Colors the lines of a file that were drawn before its tokens came.
+    pub fn color_file(&self, file_index: usize) {
+        let slots = self.slots.borrow();
+        let content = self.content.borrow();
+        if let (Some((old_slot, new_slot)), Some(file)) =
+            (slots.get(file_index), content.files.get(file_index))
+        {
+            text::color_file_body(&self.old.view.buffer(), old_slot, file);
+            text::color_file_body(&self.new.view.buffer(), new_slot, file);
+        }
+    }
+
     /// Inserts the hunks of a file on both sides, all carrying the body tag of
-    /// the file on their side.
+    /// the file on their side, and returns where its lines went on each side.
     fn insert_body(
         &self,
         iters: (&mut gtk::TextIter, &mut gtk::TextIter),
@@ -391,13 +413,16 @@ impl SplitView {
         file_index: usize,
         file: &FileDiff,
         file_bodies: (&str, &str),
-    ) {
+    ) -> (Vec<ContentRow>, Vec<ContentRow>) {
         let (old_iter, new_iter) = iters;
         let (old_rows, new_rows) = rows;
         let (old_heights, new_heights) = heights;
         let (old_file_body, new_file_body) = file_bodies;
         let old_buffer = self.old.view.buffer();
         let new_buffer = self.new.view.buffer();
+        let body_starts = (old_iter.line(), new_iter.line());
+        let mut old_content_rows = Vec::new();
+        let mut new_content_rows = Vec::new();
 
         if let Some(note) = text::body_note(file) {
             text::insert(
@@ -412,7 +437,7 @@ impl SplitView {
                 note,
                 &[text::NOTE, text::FILE_BODY, new_file_body],
             );
-            return;
+            return (old_content_rows, new_content_rows);
         }
 
         let reveal = self
@@ -470,6 +495,14 @@ impl SplitView {
                     new,
                     &[text::FILE_BODY, new_file_body, &new_body],
                 );
+                if let Some(old) = old {
+                    let row = old_line - body_starts.0;
+                    old_content_rows.push((hunk_index, text::line_index(hunk, old), row));
+                }
+                if let Some(new) = new {
+                    let row = new_line - body_starts.1;
+                    new_content_rows.push((hunk_index, text::line_index(hunk, new), row));
+                }
 
                 let old_height = old_heights.of(old);
                 let new_height = new_heights.of(new);
@@ -485,5 +518,6 @@ impl SplitView {
             text::insert_trailing_gap(new_rows, new_iter, gap.1, &new_tags);
             insert_show_all(old_iter, gap);
         }
+        (old_content_rows, new_content_rows)
     }
 }

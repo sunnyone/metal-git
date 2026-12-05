@@ -1,5 +1,6 @@
 //! Taking a diff, apart from showing it. `take_diff` takes the diff on another
-//! thread and gives it, or why there is none. It knows nothing of the viewer.
+//! thread and gives it, or why there is none; `find_tokens` then finds the
+//! tokens that color its files. They know nothing of the viewer.
 
 use futures::future::{self, AbortHandle, Either};
 use gtk::{gio, glib};
@@ -7,7 +8,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use crate::background_task::CancelToken;
-use crate::diff::{DiffJob, DiffTarget, PreparedDiff};
+use crate::diff::{highlight_open_files, DiffJob, DiffTarget, FileTokens, PreparedDiff};
 
 /// How long a diff may take before the viewer shows that it is loading. A diff
 /// that comes sooner replaces the one shown with no sign in between, so that
@@ -27,6 +28,26 @@ pub async fn take_diff(job: DiffJob) -> Result<PreparedDiff, String> {
         // Such as for a commit with no parent
         Ok(Err(err)) => Err(format!("No diff to show: {}", err.message())),
         Err(_) => Err("No diff to show: taking it failed".to_string()),
+    }
+}
+
+/// Finds the tokens of the files of a diff that start open, on another thread,
+/// and gives them by their index in the files; `None` if finding them failed.
+/// The thread starts at once, so that it finds them while the viewer draws the
+/// files plain. Dropping the future tells it to stop.
+pub fn find_tokens(
+    prepared: &PreparedDiff,
+) -> impl Future<Output = Option<Vec<(usize, FileTokens)>>> + 'static {
+    let (files, open) = (prepared.files.clone(), prepared.open.clone());
+    let cancel = CancelToken::default();
+    let token = cancel.clone();
+    let thread = gio::spawn_blocking(move || highlight_open_files(files, &open, &token));
+    // Moved into the future, so that dropping it stops the thread even before
+    // it is polled
+    let cancel = cancel.cancel_on_drop();
+    async move {
+        let _cancel = cancel;
+        thread.await.ok().flatten()
     }
 }
 
@@ -140,6 +161,15 @@ mod tests {
         let (_dir, manager, root, _) = repository();
         let message = diff_of(&manager, root).err().unwrap();
         assert!(message.starts_with("No diff to show"), "{}", message);
+    }
+
+    #[test]
+    fn the_tokens_of_the_files_that_start_open_are_found() {
+        let (_dir, manager, _, second) = repository();
+        let prepared = diff_of(&manager, second).unwrap();
+        let tokens = run(async { find_tokens(&prepared).await }).unwrap();
+        let indexes: Vec<usize> = tokens.iter().map(|(index, _)| *index).collect();
+        assert_eq!(vec![0], indexes);
     }
 
     #[test]
