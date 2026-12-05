@@ -22,6 +22,22 @@ impl CancelToken {
     pub fn as_flag(&self) -> &AtomicBool {
         &self.0
     }
+
+    /// Gives a guard that cancels the token when it is dropped, such as when
+    /// the future that holds it is dropped halfway.
+    pub fn cancel_on_drop(self) -> CancelOnDrop {
+        CancelOnDrop(self)
+    }
+}
+
+/// Cancels its token when it is dropped. See `CancelToken::cancel_on_drop`.
+#[must_use = "the token is cancelled as soon as the guard is dropped"]
+pub struct CancelOnDrop(CancelToken);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
 }
 
 pub enum TaskOutcome<T, E> {

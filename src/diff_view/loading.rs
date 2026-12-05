@@ -19,7 +19,7 @@ pub const SLOW_DELAY: Duration = Duration::from_millis(150);
 pub async fn take_diff(job: DiffJob) -> Result<PreparedDiff, String> {
     let cancel = CancelToken::default();
     let token = cancel.clone();
-    let _ensure = Ensure(|| cancel.cancel());
+    let _cancel = cancel.cancel_on_drop();
 
     match gio::spawn_blocking(move || job.take_files(&token)).await {
         Ok(Ok(Some(prepared))) => Ok(prepared),

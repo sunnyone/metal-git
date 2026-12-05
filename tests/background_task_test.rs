@@ -147,3 +147,14 @@ pub fn shutdown_gives_up_after_timeout() {
 pub fn shutdown_without_task_returns() {
 	block_on(TaskRunner::new().shutdown(Duration::from_secs(10)));
 }
+
+#[test]
+pub fn cancel_on_drop_cancels_when_dropped() {
+	let token = CancelToken::default();
+	let guard = token.clone().cancel_on_drop();
+	assert!(!token.is_cancelled());
+
+	drop(guard);
+
+	assert!(token.is_cancelled());
+}
