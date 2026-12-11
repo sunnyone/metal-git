@@ -1,6 +1,8 @@
 use std::rc::Rc;
 use std::cell::RefCell;
+use std::path::Path;
 use gtk::prelude::*;
+use crate::gtk_utils;
 use crate::history_window::HistoryWindow;
 use crate::commit_window::CommitWindow;
 use crate::repository_manager::RepositoryManager;
@@ -22,18 +24,17 @@ impl WindowManager {
             windows: RefCell::new(None),
         });
 
-        let windows = Windows {
-            history_window: HistoryWindow::new(
-                app,
-                Rc::downgrade(&window_manager),
-                repository_manager.clone(),
-            ),
-            commit_window: CommitWindow::new(app, repository_manager.clone()),
-        };
-
+        let windows = window_manager.create_windows(repository_manager);
         *window_manager.windows.borrow_mut() = Some(windows);
 
         window_manager
+    }
+
+    fn create_windows(self: &Rc<Self>, repository_manager: Rc<RepositoryManager>) -> Windows {
+        Windows {
+            history_window: HistoryWindow::new(&self.app, Rc::downgrade(self), repository_manager.clone()),
+            commit_window: CommitWindow::new(&self.app, repository_manager),
+        }
     }
 
     fn with_windows<F>(&self, func: F)
@@ -54,6 +55,26 @@ impl WindowManager {
 
             windows.history_window.show();
         });
+    }
+
+    /// Shows the repository found from `work_dir` in new windows, in place of
+    /// the ones shown. The windows stay when there is no repository there.
+    pub fn switch_repository(self: &Rc<Self>, work_dir: &Path) {
+        let repository_manager = match RepositoryManager::open_local(&work_dir.to_string_lossy()) {
+            Ok(repository_manager) => repository_manager,
+            Err(err) => {
+                gtk_utils::message_box_error(&format!("Cannot open {}: {}", work_dir.display(), err.message()));
+                return;
+            }
+        };
+
+        let windows = self.create_windows(repository_manager);
+        let previous = self.windows.replace(Some(windows)).unwrap();
+        self.with_windows(|windows| windows.history_window.follow(&previous.history_window));
+        // Shown before the previous ones go, so that the application never has no window
+        self.start();
+        previous.commit_window.destroy();
+        previous.history_window.destroy();
     }
 
     pub fn show_commit_window(&self) {

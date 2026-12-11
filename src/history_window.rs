@@ -15,6 +15,7 @@ use crate::push_operation::PushOperation;
 use crate::remote_operation::{self, PullButtonState, PushButtonState, PushRequest};
 use crate::railway::{self, HistoryScope};
 use crate::repository_manager::RepositoryManager;
+use crate::repository_menu::RepositoryMenu;
 use crate::station_renderer;
 use crate::switch_branch_operation::SwitchBranchOperation;
 use crate::status_bar::StatusBar;
@@ -39,6 +40,7 @@ const TASK_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 const TOGGLE_SIDEBAR_ACTION: &str = "toggle-sidebar";
 const FIND_BRANCH_ACTION: &str = "find-branch";
+const OPEN_REPOSITORY_ACTION: &str = "open-repository";
 const SIDEBAR_WIDTH: i32 = 220;
 
 pub struct HistoryWindow {
@@ -86,6 +88,7 @@ pub struct HistoryWindow {
     history_selection: gtk::SingleSelection,
     branch_context_menu: Rc<BranchContextMenu>,
     branch_menu: Rc<BranchMenu>,
+    repository_menu: Rc<RepositoryMenu>,
     commit_textview: gtk::TextView,
     graph: Rc<RefCell<Rc<railway::RailwayGraph>>>,
     current_index: Rc<RefCell<Option<usize>>>,
@@ -130,6 +133,9 @@ impl HistoryWindow {
         let find_branch_action = gio::SimpleAction::new(FIND_BRANCH_ACTION, None);
         window.add_action(&find_branch_action);
         app.set_accels_for_action(&format!("win.{}", FIND_BRANCH_ACTION), &["<Control>b"]);
+        let open_repository_action = gio::SimpleAction::new(OPEN_REPOSITORY_ACTION, None);
+        window.add_action(&open_repository_action);
+        app.set_accels_for_action(&format!("win.{}", OPEN_REPOSITORY_ACTION), &["<Control>o"]);
 
         // Icon only, so that it takes as little of the toolbar as a sidebar toggle usually does
         let sidebar_toggle = gtk::ToggleButton::builder()
@@ -324,6 +330,19 @@ impl HistoryWindow {
             );
             button_row.insert_child_after(&branch_menu.widget(), Some(&sidebar_toggle));
 
+            let repository_menu_weak = weak.clone();
+            let busy_task_runner = task_runner.clone();
+            let repository_menu = RepositoryMenu::new(
+                move || busy_task_runner.is_running(),
+                move |work_dir| {
+                    let Some(history_window) = repository_menu_weak.upgrade() else { return };
+                    if let Some(window_manager) = history_window.window_manager.upgrade() {
+                        window_manager.switch_repository(&work_dir);
+                    }
+                },
+            );
+            button_row.insert_child_after(&repository_menu.widget(), Some(&sidebar_toggle));
+
             HistoryWindow {
                 window,
                 window_manager,
@@ -359,6 +378,7 @@ impl HistoryWindow {
                 history_selection,
                 branch_context_menu,
                 branch_menu,
+                repository_menu,
                 commit_textview,
                 graph: Rc::new(RefCell::new(Rc::new(railway::RailwayGraph::default()))),
                 current_index: Rc::new(RefCell::new(None)),
@@ -394,6 +414,13 @@ impl HistoryWindow {
         find_branch_action.connect_activate(move |_, _| {
             if let Some(w) = w.upgrade() {
                 w.find_branch();
+            }
+        });
+
+        let w = Rc::downgrade(&history_window);
+        open_repository_action.connect_activate(move |_, _| {
+            if let Some(w) = w.upgrade() {
+                w.repository_menu.choose_folder();
             }
         });
 
@@ -783,6 +810,17 @@ impl HistoryWindow {
         self.window.present();
     }
 
+    /// Takes the size of the window this one replaces.
+    pub fn follow(&self, previous: &HistoryWindow) {
+        self.window.set_default_size(previous.window.width(), previous.window.height());
+        self.window.set_maximized(previous.window.is_maximized());
+    }
+
+    /// Closes the window without asking to quit, for a window replaced by another.
+    pub fn destroy(&self) {
+        self.window.destroy();
+    }
+
     fn load_title(&self) -> Result<(), Error> {
         let repo = self.repository_manager.open()?;
 
@@ -795,7 +833,9 @@ impl HistoryWindow {
             }
         }
 
-        if let Some(path) = repo.workdir().and_then(|x| x.to_str()) {
+        let work_dir = repo.workdir().and_then(|x| x.to_str());
+        self.repository_menu.set_work_dir(work_dir);
+        if let Some(path) = work_dir {
             title.push('(');
             title.push_str(path);
             title.push_str(") - ");

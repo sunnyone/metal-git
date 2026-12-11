@@ -3,11 +3,12 @@ extern crate tempdir;
 
 use metal_git::app_settings::{
     load_sidebar_visible, load_diff_layout, load_hide_whitespace, load_history_scope,
-    save_sidebar_visible, save_diff_layout, save_hide_whitespace, save_history_scope,
-    DiffLayout,
+    load_recent_repositories, save_sidebar_visible, save_diff_layout, save_hide_whitespace,
+    save_history_scope, save_recent_repository, DiffLayout,
 };
 use metal_git::railway::HistoryScope;
 use std::fs;
+use std::path::{Path, PathBuf};
 use tempdir::TempDir;
 
 #[test]
@@ -99,4 +100,41 @@ pub fn whitespace_is_shown_unless_saved_as_hidden() {
     assert!(load_hide_whitespace(&path));
     save_hide_whitespace(&path, false).unwrap();
     assert!(!load_hide_whitespace(&path));
+}
+
+#[test]
+pub fn missing_file_has_no_recent_repositories() {
+    let temp_dir = TempDir::new("app-settings").unwrap();
+
+    assert!(load_recent_repositories(&temp_dir.path().join("missing")).is_empty());
+}
+
+#[test]
+pub fn reopened_repository_moves_first_and_is_listed_once() {
+    let temp_dir = TempDir::new("app-settings").unwrap();
+    let path = temp_dir.path().join("metal-git").join("recent-repositories");
+
+    save_recent_repository(&path, Path::new("/src/a/")).unwrap();
+    save_recent_repository(&path, Path::new("/src/b/")).unwrap();
+    save_recent_repository(&path, Path::new("/src/a/")).unwrap();
+
+    assert_eq!(
+        vec![PathBuf::from("/src/a/"), PathBuf::from("/src/b/")],
+        load_recent_repositories(&path)
+    );
+}
+
+#[test]
+pub fn oldest_recent_repositories_are_forgotten() {
+    let temp_dir = TempDir::new("app-settings").unwrap();
+    let path = temp_dir.path().join("recent-repositories");
+
+    for i in 0..12 {
+        save_recent_repository(&path, &PathBuf::from(format!("/src/{}/", i))).unwrap();
+    }
+
+    let recent = load_recent_repositories(&path);
+    assert_eq!(10, recent.len());
+    assert_eq!(PathBuf::from("/src/11/"), recent[0]);
+    assert_eq!(PathBuf::from("/src/2/"), recent[9]);
 }

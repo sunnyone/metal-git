@@ -567,6 +567,10 @@ impl CommitWindow {
         self.window.set_visible(false);
     }
 
+    pub fn destroy(&self) {
+        self.window.destroy();
+    }
+
     pub fn refresh(&self) {
         let work_selected =
             self.get_selected_files(&self.work_tree_files_list_box, TreeType::WorkDir);

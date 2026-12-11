@@ -20,6 +20,7 @@ pub mod diff;
 mod diff_view;
 mod branch_context_menu;
 mod branch_menu;
+mod repository_menu;
 mod push_dialog;
 
 mod repository_ext;
@@ -54,6 +55,8 @@ pub fn run_app() {
 
         let repository_manager = repository_manager::RepositoryManager::new();
         repository_manager.set_work_dir_path(".");
+        // The window tells when there is no repository here
+        let _ = repository_manager.remember_recent();
 
         let window_manager = window_manager::WindowManager::new(app, repository_manager);
         unsafe {
