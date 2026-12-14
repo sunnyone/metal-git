@@ -273,7 +273,7 @@ fn should_preserve_repository_state_when_head_is_locked_during_local_switch() {
 fn should_reject_branch_checked_out_in_another_worktree_without_changing_either_worktree() {
     let test_repo = TestRepo::branches_with_distinct_files();
     let repo = test_repo.repository_manager().open().unwrap();
-    let linked_root = tempdir::TempDir::new("linked-worktree").unwrap();
+    let linked_root = tempfile::TempDir::with_prefix("linked-worktree").unwrap();
     let linked_path = linked_root.path().join("feature");
     let linked_repo = add_linked_worktree(&repo, "feature-worktree", "feature", &linked_path);
     let main_index_before = index_tree(&repo);
@@ -297,7 +297,7 @@ fn should_reject_branch_checked_out_in_another_worktree_without_changing_either_
 fn should_reject_main_branch_from_linked_worktree_without_changing_either_worktree() {
     let test_repo = TestRepo::branches_with_distinct_files();
     let main_repo = test_repo.repository_manager().open().unwrap();
-    let linked_root = tempdir::TempDir::new("linked-to-main").unwrap();
+    let linked_root = tempfile::TempDir::with_prefix("linked-to-main").unwrap();
     let linked_path = linked_root.path().join("feature");
     let linked_repo = add_linked_worktree(&main_repo, "feature-worktree", "feature", &linked_path);
     let main_index_before = index_tree(&main_repo);
@@ -323,7 +323,7 @@ fn should_reject_branch_from_another_linked_worktree_without_changing_any_worktr
     let main_repo = test_repo.repository_manager().open().unwrap();
     let master_tip = test_repo.tip_oid("master");
     test_repo.create_local_branch("release", master_tip);
-    let linked_root = tempdir::TempDir::new("linked-to-linked").unwrap();
+    let linked_root = tempfile::TempDir::with_prefix("linked-to-linked").unwrap();
     let feature_path = linked_root.path().join("feature");
     let release_path = linked_root.path().join("release");
     let feature_repo =
@@ -361,7 +361,7 @@ fn should_switch_when_non_utf8_worktree_name_uses_an_unrelated_branch() {
     let main_repo = test_repo.repository_manager().open().unwrap();
     let master_tip = test_repo.tip_oid("master");
     test_repo.create_local_branch("release", master_tip);
-    let linked_root = tempdir::TempDir::new("non-utf8-unrelated").unwrap();
+    let linked_root = tempfile::TempDir::with_prefix("non-utf8-unrelated").unwrap();
     let release_path = linked_root.path().join("release");
     add_linked_worktree(&main_repo, "release-worktree", "release", &release_path);
     let release_repo =
@@ -383,7 +383,7 @@ fn should_switch_when_non_utf8_worktree_name_uses_an_unrelated_branch() {
 fn should_reject_target_branch_used_by_a_non_utf8_named_worktree() {
     let test_repo = TestRepo::branches_with_distinct_files();
     let main_repo = test_repo.repository_manager().open().unwrap();
-    let linked_root = tempdir::TempDir::new("non-utf8-target").unwrap();
+    let linked_root = tempfile::TempDir::with_prefix("non-utf8-target").unwrap();
     let feature_path = linked_root.path().join("feature");
     add_linked_worktree(&main_repo, "feature-worktree", "feature", &feature_path);
     let feature_repo =

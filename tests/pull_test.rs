@@ -1,5 +1,4 @@
 extern crate git2;
-extern crate tempdir;
 
 extern crate metal_git;
 
@@ -8,7 +7,7 @@ use metal_git::remote_operation::{self, PullButtonState, PullSummary};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
-use tempdir::TempDir;
+use tempfile::TempDir;
 
 struct PullRepos {
 	_origin_dir: TempDir,
@@ -30,12 +29,12 @@ fn commit_file(repo: &Repository, name: &str, content: &str) -> Oid {
 }
 
 fn pull_repos() -> PullRepos {
-	let origin_dir = TempDir::new("pull-origin").unwrap();
+	let origin_dir = TempDir::with_prefix("pull-origin").unwrap();
 	let origin = Repository::init(origin_dir.path()).unwrap();
 	origin.set_head("refs/heads/master").unwrap();
 	commit_file(&origin, "a.txt", "1\n");
 
-	let local_dir = TempDir::new("pull-local").unwrap();
+	let local_dir = TempDir::with_prefix("pull-local").unwrap();
 	let local = Repository::clone(origin_dir.path().to_str().unwrap(), local_dir.path()).unwrap();
 
 	PullRepos { _origin_dir: origin_dir, _local_dir: local_dir, origin, local }

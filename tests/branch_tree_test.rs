@@ -1,6 +1,5 @@
 extern crate git2;
 extern crate metal_git;
-extern crate tempdir;
 
 mod util;
 use crate::util::branch_test_repo::BranchTestRepo;

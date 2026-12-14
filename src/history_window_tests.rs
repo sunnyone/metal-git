@@ -2,7 +2,7 @@ use super::*;
 use git2::{Commit, Repository, Signature};
 use gtk::gio;
 use std::rc::Weak;
-use tempdir::TempDir;
+use tempfile::TempDir;
 
 const ACTION_ATTRIBUTE_NAME: &str = "action";
 const LABEL_ATTRIBUTE_NAME: &str = "label";
@@ -18,7 +18,7 @@ struct HistoryWindowTestRepo {
 
 impl HistoryWindowTestRepo {
     fn new() -> Self {
-        let temp_dir = TempDir::new("history-window").unwrap();
+        let temp_dir = TempDir::with_prefix("history-window").unwrap();
         let repo = Repository::init(temp_dir.path()).unwrap();
         let root = commit(&repo, "root", &[]);
         let root_commit = repo.find_commit(root).unwrap();
@@ -238,7 +238,7 @@ fn selected_branch_tree_label(history_window: &HistoryWindow) -> String {
 #[test]
 fn history_window_scenarios() {
     // The settings are saved under the user's config directory
-    let config_dir = TempDir::new("history-window-config").unwrap();
+    let config_dir = TempDir::with_prefix("history-window-config").unwrap();
     std::env::set_var("XDG_CONFIG_HOME", config_dir.path());
     gtk::init().unwrap();
     let app = gtk::Application::builder()
@@ -628,7 +628,7 @@ fn commit_files(repo: &Repository, files: &[(&str, &str)]) -> git2::Oid {
 }
 
 fn commit_diff_panel_should_list_the_files_of_the_diff_shown(app: &gtk::Application) {
-    let temp_dir = TempDir::new("commit-diff-panel").unwrap();
+    let temp_dir = TempDir::with_prefix("commit-diff-panel").unwrap();
     let repo = Repository::init(temp_dir.path()).unwrap();
     commit_files(&repo, &[("a.rs", "fn a() {}\n"), ("b.rs", "fn b() {}\n")]);
     let changed = commit_files(&repo, &[("a.rs", "fn a2() {}\n"), ("c.rs", "fn c() {}\n")]);
@@ -663,7 +663,7 @@ fn commit_diff_panel_should_list_the_files_of_the_diff_shown(app: &gtk::Applicat
 }
 
 fn commit_diff_panel_should_be_kept_by_the_widget_tree(app: &gtk::Application) {
-    let temp_dir = TempDir::new("commit-diff-panel-owner").unwrap();
+    let temp_dir = TempDir::with_prefix("commit-diff-panel-owner").unwrap();
     let repo = Repository::init(temp_dir.path()).unwrap();
     commit_files(&repo, &[("a.rs", "fn a() {}\n")]);
     let changed = commit_files(&repo, &[("a.rs", "fn b() {}\n")]);
@@ -689,7 +689,7 @@ fn commit_diff_panel_should_be_kept_by_the_widget_tree(app: &gtk::Application) {
 }
 
 fn commit_diff_panel_should_take_the_diff_only_while_it_is_shown(app: &gtk::Application) {
-    let temp_dir = TempDir::new("commit-diff-panel-lazy").unwrap();
+    let temp_dir = TempDir::with_prefix("commit-diff-panel-lazy").unwrap();
     let repo = Repository::init(temp_dir.path()).unwrap();
     let root = commit_files(&repo, &[("a.rs", "fn a() {}\n")]);
     let first = commit_files(&repo, &[("a.rs", "fn b() {}\n")]);
@@ -790,7 +790,7 @@ fn commit_diff_panel_should_take_the_diff_only_while_it_is_shown(app: &gtk::Appl
 }
 
 fn diff_viewer_should_show_only_the_diff_asked_for_last(app: &gtk::Application) {
-    let temp_dir = TempDir::new("diff-viewer").unwrap();
+    let temp_dir = TempDir::with_prefix("diff-viewer").unwrap();
     let repo = Repository::init(temp_dir.path()).unwrap();
     commit_files(&repo, &[("a.rs", "fn a() {}\n")]);
     let one_file = commit_files(&repo, &[("a.rs", "fn b() {}\n")]);
@@ -824,7 +824,7 @@ fn diff_viewer_should_show_only_the_diff_asked_for_last(app: &gtk::Application) 
 }
 
 fn dropping_the_diff_viewer_should_stop_the_diff_on_its_way(_app: &gtk::Application) {
-    let temp_dir = TempDir::new("diff-viewer-drop").unwrap();
+    let temp_dir = TempDir::with_prefix("diff-viewer-drop").unwrap();
     let repo = Repository::init(temp_dir.path()).unwrap();
     commit_files(&repo, &[("a.rs", "fn a() {}\n")]);
     let changed = commit_files(&repo, &[("a.rs", "fn b() {}\n")]);
@@ -861,7 +861,7 @@ fn diff_viewer_should_look_loading_only_meanwhile(_app: &gtk::Application) {
 }
 
 fn diff_viewer_should_color_the_files_drawn_plain_as_if_drawn_colored(app: &gtk::Application) {
-    let temp_dir = TempDir::new("diff-viewer-color").unwrap();
+    let temp_dir = TempDir::with_prefix("diff-viewer-color").unwrap();
     let repo = Repository::init(temp_dir.path()).unwrap();
     let old: String = (0..40)
         .map(|i| format!("/* note\n {} */ fn f{}() {{ let s = \"日本{}\"; }}\n", i, i, i))

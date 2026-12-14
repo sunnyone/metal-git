@@ -1,7 +1,7 @@
 use super::*;
 use git2::{BranchType, Commit, Repository, Signature};
 use std::cell::RefCell;
-use tempdir::TempDir;
+use tempfile::TempDir;
 
 const SUBMENU_LINK_NAME: &str = "submenu";
 
@@ -14,7 +14,7 @@ struct MenuTestRepo {
 
 impl MenuTestRepo {
     fn new() -> Self {
-        let temp_dir = TempDir::new("branch-context-menu").unwrap();
+        let temp_dir = TempDir::with_prefix("branch-context-menu").unwrap();
         let repo = Repository::init(temp_dir.path()).unwrap();
         let parent = commit(&repo, "parent", &[]);
         let parent_commit = repo.find_commit(parent).unwrap();

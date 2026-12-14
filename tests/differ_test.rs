@@ -1,6 +1,5 @@
 extern crate git2;
 extern crate metal_git;
-extern crate tempdir;
 
 use git2::{Oid, Repository, Signature};
 use metal_git::background_task::CancelToken;
@@ -11,7 +10,7 @@ use metal_git::diff::{
 use metal_git::repository_manager::RepositoryManager;
 use std::fs;
 use std::path::Path;
-use tempdir::TempDir;
+use tempfile::TempDir;
 
 /// A repository in a temporary directory, with a differ that reads it.
 struct Fixture {
@@ -22,7 +21,7 @@ struct Fixture {
 
 impl Fixture {
 	fn new() -> Fixture {
-		let dir = TempDir::new("differ").unwrap();
+		let dir = TempDir::with_prefix("differ").unwrap();
 		let repo = Repository::init(dir.path()).unwrap();
 		let repository_manager = RepositoryManager::new();
 		repository_manager.set_work_dir_path(dir.path().to_str().unwrap());

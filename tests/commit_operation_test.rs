@@ -3,11 +3,11 @@ extern crate metal_git;
 use git2::{Oid, Repository, Signature};
 use metal_git::commit_operation::{commit_index, is_empty_message, EMPTY_MESSAGE_ERROR};
 use std::fs;
-use tempdir::TempDir;
+use tempfile::TempDir;
 
 /// A repository with one commit and a new file staged on it.
 fn repo_with_staged_file() -> (TempDir, Repository) {
-	let temp_dir = TempDir::new("commit-operation").unwrap();
+	let temp_dir = TempDir::with_prefix("commit-operation").unwrap();
 	let repo = Repository::init(temp_dir.path()).unwrap();
 	{
 		let mut config = repo.config().unwrap();

@@ -1,5 +1,4 @@
 extern crate metal_git;
-extern crate tempdir;
 
 use metal_git::app_settings::{
     load_sidebar_visible, load_diff_layout, load_hide_whitespace, load_history_scope,
@@ -9,18 +8,18 @@ use metal_git::app_settings::{
 use metal_git::railway::HistoryScope;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tempdir::TempDir;
+use tempfile::TempDir;
 
 #[test]
 pub fn missing_file_shows_all_branches() {
-    let temp_dir = TempDir::new("app-settings").unwrap();
+    let temp_dir = TempDir::with_prefix("app-settings").unwrap();
 
     assert_eq!(HistoryScope::AllBranches, load_history_scope(&temp_dir.path().join("missing")));
 }
 
 #[test]
 pub fn unknown_value_shows_all_branches() {
-    let temp_dir = TempDir::new("app-settings").unwrap();
+    let temp_dir = TempDir::with_prefix("app-settings").unwrap();
     let path = temp_dir.path().join("history-scope");
     fs::write(&path, "something else").unwrap();
 
@@ -29,7 +28,7 @@ pub fn unknown_value_shows_all_branches() {
 
 #[test]
 pub fn saved_scope_is_loaded_back_and_creates_directories() {
-    let temp_dir = TempDir::new("app-settings").unwrap();
+    let temp_dir = TempDir::with_prefix("app-settings").unwrap();
     let path = temp_dir.path().join("metal-git").join("history-scope");
 
     save_history_scope(&path, &HistoryScope::CurrentBranch).unwrap();
@@ -41,7 +40,7 @@ pub fn saved_scope_is_loaded_back_and_creates_directories() {
 
 #[test]
 pub fn scope_of_one_reference_keeps_the_saved_scope() {
-    let temp_dir = TempDir::new("app-settings").unwrap();
+    let temp_dir = TempDir::with_prefix("app-settings").unwrap();
     let path = temp_dir.path().join("metal-git").join("history-scope");
 
     save_history_scope(&path, &HistoryScope::CurrentBranch).unwrap();
@@ -52,7 +51,7 @@ pub fn scope_of_one_reference_keeps_the_saved_scope() {
 
 #[test]
 pub fn scope_of_one_reference_writes_nothing_when_nothing_was_saved() {
-    let temp_dir = TempDir::new("app-settings").unwrap();
+    let temp_dir = TempDir::with_prefix("app-settings").unwrap();
     let path = temp_dir.path().join("metal-git").join("history-scope");
 
     save_history_scope(&path, &HistoryScope::Ref("refs/heads/feature".to_owned())).unwrap();
@@ -61,7 +60,7 @@ pub fn scope_of_one_reference_writes_nothing_when_nothing_was_saved() {
 
 #[test]
 pub fn sidebar_is_visible_unless_saved_as_hidden() {
-    let temp_dir = TempDir::new("app-settings").unwrap();
+    let temp_dir = TempDir::with_prefix("app-settings").unwrap();
     let path = temp_dir.path().join("metal-git").join("sidebar-visible");
 
     assert!(load_sidebar_visible(&path));
@@ -73,14 +72,14 @@ pub fn sidebar_is_visible_unless_saved_as_hidden() {
 
 #[test]
 pub fn missing_file_shows_the_unified_diff() {
-    let temp_dir = TempDir::new("app-settings").unwrap();
+    let temp_dir = TempDir::with_prefix("app-settings").unwrap();
 
     assert_eq!(DiffLayout::Unified, load_diff_layout(&temp_dir.path().join("missing")));
 }
 
 #[test]
 pub fn saved_diff_layout_is_loaded_back() {
-    let temp_dir = TempDir::new("app-settings").unwrap();
+    let temp_dir = TempDir::with_prefix("app-settings").unwrap();
     let path = temp_dir.path().join("metal-git").join("diff-layout");
 
     save_diff_layout(&path, DiffLayout::Split).unwrap();
@@ -92,7 +91,7 @@ pub fn saved_diff_layout_is_loaded_back() {
 
 #[test]
 pub fn whitespace_is_shown_unless_saved_as_hidden() {
-    let temp_dir = TempDir::new("app-settings").unwrap();
+    let temp_dir = TempDir::with_prefix("app-settings").unwrap();
     let path = temp_dir.path().join("metal-git").join("diff-whitespace");
 
     assert!(!load_hide_whitespace(&path));
@@ -104,14 +103,14 @@ pub fn whitespace_is_shown_unless_saved_as_hidden() {
 
 #[test]
 pub fn missing_file_has_no_recent_repositories() {
-    let temp_dir = TempDir::new("app-settings").unwrap();
+    let temp_dir = TempDir::with_prefix("app-settings").unwrap();
 
     assert!(load_recent_repositories(&temp_dir.path().join("missing")).is_empty());
 }
 
 #[test]
 pub fn reopened_repository_moves_first_and_is_listed_once() {
-    let temp_dir = TempDir::new("app-settings").unwrap();
+    let temp_dir = TempDir::with_prefix("app-settings").unwrap();
     let path = temp_dir.path().join("metal-git").join("recent-repositories");
 
     save_recent_repository(&path, Path::new("/src/a/")).unwrap();
@@ -126,7 +125,7 @@ pub fn reopened_repository_moves_first_and_is_listed_once() {
 
 #[test]
 pub fn oldest_recent_repositories_are_forgotten() {
-    let temp_dir = TempDir::new("app-settings").unwrap();
+    let temp_dir = TempDir::with_prefix("app-settings").unwrap();
     let path = temp_dir.path().join("recent-repositories");
 
     for i in 0..12 {
