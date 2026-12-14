@@ -161,12 +161,14 @@ async fn a_failed_stage_is_reported() -> Result<()> {
         // Another git process holds the index
         std::fs::write(fixture.work().join(".git/index.lock"), "").unwrap();
         match commit.stage(&["a.txt"]).await {
-            Err(DriverError::App(message)) => {
-                assert!(message.contains("Failed to stage"), "unexpected message: {}", message)
+            Err(DriverError::UnexpectedDialog(dialog)) => {
+                assert!(dialog.message.contains("Failed to stage"), "unexpected dialog: {dialog}");
+                assert_eq!(vec!["Close"], dialog.buttons);
             }
             other => panic!("expected the app to report an error, got {:?}", other),
         }
-        // The driver closed the dialog, so the next operation starts clean
+        // The dialog stays open until the scenario answers it
+        app.dialog().press("Close").await?;
         assert_eq!(vec!["a.txt"], commit.files(FileArea::WorkingDirectory).await?);
         Ok(())
     }

@@ -65,11 +65,12 @@ async fn a_pull_that_cannot_fast_forward_is_reported() -> Result<()> {
     let result = async {
         let history = app.history_window();
         match history.pull().await {
-            Err(DriverError::App(message)) => {
-                assert!(message.starts_with("Pull failed: "), "unexpected message: {message}")
+            Err(DriverError::UnexpectedDialog(dialog)) => {
+                assert!(dialog.message.starts_with("Pull failed: "), "unexpected dialog: {dialog}")
             }
             other => panic!("expected the app to report an error, got {:?}", other),
         }
+        app.dialog().press("Close").await?;
         Ok(())
     }
     .await;

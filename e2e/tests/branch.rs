@@ -99,13 +99,13 @@ async fn a_switch_that_would_lose_changes_is_reported() -> Result<()> {
     let result = async {
         let history = app.history_window();
         match history.check_out_in_branch_tree("feature").await {
-            Err(DriverError::App(message)) => assert!(
-                message.contains("Switch branch failed") && message.contains("conflict"),
-                "unexpected message: {}",
-                message
+            Err(DriverError::UnexpectedDialog(dialog)) => assert!(
+                dialog.message.contains("Switch branch failed") && dialog.message.contains("conflict"),
+                "unexpected dialog: {dialog}"
             ),
             other => panic!("expected the app to report an error, got {:?}", other),
         }
+        app.dialog().press("Close").await?;
         assert_eq!(Some("master".to_string()), history.current_branch_in_tree().await?);
         Ok(())
     }
