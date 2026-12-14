@@ -118,11 +118,11 @@ mod tests {
     use crate::repository_manager::RepositoryManager;
     use futures::FutureExt;
     use git2::{Repository, Signature};
-    use tempdir::TempDir;
+    use tempfile::TempDir;
 
     /// A repository with a root commit and a commit after it.
     fn repository() -> (TempDir, Rc<RepositoryManager>, git2::Oid, git2::Oid) {
-        let dir = TempDir::new("loading").unwrap();
+        let dir = TempDir::with_prefix("loading").unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         let signature = Signature::now("test", "test@example.com").unwrap();
         let mut commit = |content: &str| {

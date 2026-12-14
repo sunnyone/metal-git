@@ -6,7 +6,7 @@ use metal_git::branch::{BranchCandidate, BranchKind};
 use metal_git::long_running_operation::{LongRunningEvent, LongRunningOperation, LongRunningStatus};
 use metal_git::switch_branch_operation::SwitchBranchOperation;
 use std::path::Path;
-use tempdir::TempDir;
+use tempfile::TempDir;
 
 type Event = LongRunningEvent<String, String, String>;
 
@@ -18,7 +18,7 @@ fn commit(repo: &Repository, message: &str, parents: &[&Commit<'_>]) -> git2::Oi
 }
 
 fn repo_with_feature_branch() -> (TempDir, Repository) {
-	let temp_dir = TempDir::new("switch-branch-operation").unwrap();
+	let temp_dir = TempDir::with_prefix("switch-branch-operation").unwrap();
 	let repo = Repository::init(temp_dir.path()).unwrap();
 	repo.set_head("refs/heads/master").unwrap();
 	let oid = commit(&repo, "root", &[]);
@@ -65,7 +65,7 @@ pub fn remote_branch_reports_the_created_local_branch() {
 #[test]
 pub fn switches_a_linked_worktree_from_its_git_dir() {
 	let (_temp_dir, repo) = repo_with_feature_branch();
-	let linked_root = TempDir::new("switch-branch-linked").unwrap();
+	let linked_root = TempDir::with_prefix("switch-branch-linked").unwrap();
 	let worktree = repo.worktree("linked", &linked_root.path().join("linked"), None).unwrap();
 	let linked_repo = Repository::open_from_worktree(&worktree).unwrap();
 

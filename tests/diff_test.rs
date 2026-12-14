@@ -288,7 +288,7 @@ fn tree_of<'repo>(repo: &'repo git2::Repository, files: &[(&str, &str)]) -> git2
 
 #[test]
 pub fn diff_trees_finds_renamed_files() {
-	let dir = tempdir::TempDir::new("diff-trees").unwrap();
+	let dir = tempfile::TempDir::with_prefix("diff-trees").unwrap();
 	let repo = git2::Repository::init(dir.path()).unwrap();
 	let body: String = (0..20).map(|i| format!("line {}\n", i)).collect();
 	let changed = body.replace("line 3\n", "line three\n");
@@ -471,7 +471,7 @@ pub fn reveal_needs_the_old_version() {
 
 #[test]
 pub fn ignoring_whitespace_keeps_every_file_in_order() {
-	let dir = tempdir::TempDir::new("diff-trees").unwrap();
+	let dir = tempfile::TempDir::with_prefix("diff-trees").unwrap();
 	let repo = git2::Repository::init(dir.path()).unwrap();
 	let old = tree_of(&repo, &[("a.txt", "x = 1\ny = 2\n"), ("b.txt", "old\n")]);
 	let new = tree_of(&repo, &[("a.txt", "x  =  1\ny = 2\n"), ("b.txt", "new\n")]);

@@ -1,6 +1,5 @@
 extern crate git2;
 extern crate metal_git;
-extern crate tempdir;
 
 // Checks collect_tree against a straightforward reference implementation of the
 // railway layout (the original per-row algorithm) on generated histories.
@@ -11,7 +10,7 @@ use git2::{Commit, Oid, Repository, Signature, Sort};
 use metal_git::railway;
 use metal_git::repository_manager::RepositoryManager;
 use std::collections::HashMap;
-use tempdir::TempDir;
+use tempfile::TempDir;
 
 /// Original layout algorithm: assigns every line a track per row, compacting track
 /// numbers when lines end. Returns RailwayStation::dump_tracks()-formatted rows.
@@ -160,7 +159,7 @@ fn generated_repo(
     merge_percent: usize,
     clock_skew: bool,
 ) -> (TempDir, std::rc::Rc<RepositoryManager>) {
-    let temp_dir = TempDir::new("railway-equivalence").unwrap();
+    let temp_dir = TempDir::with_prefix("railway-equivalence").unwrap();
     let repo = Repository::init(temp_dir.path()).unwrap();
     let tree_oid = repo.treebuilder(None).unwrap().write().unwrap();
     let tree = repo.find_tree(tree_oid).unwrap();

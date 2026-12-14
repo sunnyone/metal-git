@@ -1,10 +1,9 @@
 extern crate git2;
-extern crate tempdir;
 extern crate metal_git;
 
 use git2::{Repository, Signature, Commit, BranchType};
 use std::thread::sleep;
-use tempdir::TempDir;
+use tempfile::TempDir;
 use std::time::Duration;
 use std::path::Path;
 use std::cell::Cell;
@@ -83,7 +82,7 @@ fn test_commit<'repo, 'a>(repo: &'repo Repository,
 impl TestRepo {
 	fn new(prefix: &str) -> TestRepo {
 		let prefix_testrepo = format!("testrepo-{}", prefix);
-		let temp_dir = TempDir::new(&prefix_testrepo).expect("Failed to create tempdir");
+		let temp_dir = TempDir::with_prefix(&prefix_testrepo).expect("Failed to create tempdir");
 		let repo = Repository::init(temp_dir.path()).unwrap();
 		repo.set_head("refs/heads/master").unwrap();
 		

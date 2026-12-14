@@ -1,5 +1,4 @@
 extern crate git2;
-extern crate tempdir;
 
 extern crate metal_git;
 

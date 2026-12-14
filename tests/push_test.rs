@@ -1,5 +1,4 @@
 extern crate git2;
-extern crate tempdir;
 
 extern crate metal_git;
 
@@ -10,7 +9,7 @@ use metal_git::remote_operation::{
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
-use tempdir::TempDir;
+use tempfile::TempDir;
 
 struct PushRepos {
 	_origin_dir: TempDir,
@@ -35,20 +34,20 @@ fn commit_file(repo: &Repository, name: &str, content: &str) -> Oid {
 }
 
 fn push_repos() -> PushRepos {
-	let origin_dir = TempDir::new("push-origin").unwrap();
+	let origin_dir = TempDir::with_prefix("push-origin").unwrap();
 	let origin = Repository::init_bare(origin_dir.path()).unwrap();
 	origin.set_head("refs/heads/master").unwrap();
 
-	let seed_dir = TempDir::new("push-seed").unwrap();
+	let seed_dir = TempDir::with_prefix("push-seed").unwrap();
 	let seed = Repository::init(seed_dir.path()).unwrap();
 	seed.set_head("refs/heads/master").unwrap();
 	commit_file(&seed, "a.txt", "1\n");
 	seed.remote("origin", origin_dir.path().to_str().unwrap()).unwrap()
 		.push(&["refs/heads/master:refs/heads/master"], None).unwrap();
 
-	let local_dir = TempDir::new("push-local").unwrap();
+	let local_dir = TempDir::with_prefix("push-local").unwrap();
 	let local = Repository::clone(origin_dir.path().to_str().unwrap(), local_dir.path()).unwrap();
-	let other_dir = TempDir::new("push-other").unwrap();
+	let other_dir = TempDir::with_prefix("push-other").unwrap();
 	let other = Repository::clone(origin_dir.path().to_str().unwrap(), other_dir.path()).unwrap();
 
 	PushRepos { _origin_dir: origin_dir, _local_dir: local_dir, _other_dir: other_dir, origin, local, other }

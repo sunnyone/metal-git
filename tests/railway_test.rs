@@ -1,5 +1,4 @@
 extern crate git2;
-extern crate tempdir;
 extern crate metal_git;
 
 mod util;
@@ -190,7 +189,7 @@ pub fn detached_head_is_labelled_and_shown() {
 
 #[test]
 pub fn all_branches_scope_keeps_children_above_a_parent_with_the_same_time() {
-    let temp_dir = tempdir::TempDir::new("railway-same-time").unwrap();
+    let temp_dir = tempfile::TempDir::with_prefix("railway-same-time").unwrap();
     let repo = git2::Repository::init(temp_dir.path()).unwrap();
     repo.set_head("refs/heads/master").unwrap();
     let signature = git2::Signature::new("test", "test@example.com", &git2::Time::new(1000, 0)).unwrap();
