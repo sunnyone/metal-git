@@ -56,14 +56,25 @@ impl BranchContextMenu {
             else {
                 return;
             };
-            if let Err(error) = menu.open(&row, x, y, commit_id) {
-                crate::gtk_utils::message_box_error(&format!(
-                    "Failed to load branch candidates: {error:?}"
-                ));
-            }
+            menu.open_or_report(&row, x, y, commit_id);
         });
 
         row.add_controller(gesture);
+    }
+
+    /// Opens the menu from the keyboard, pointing at the middle of the row.
+    pub fn open_for_row(&self, row: &gtk::Widget, commit_id: Oid) {
+        let x = f64::from(row.width()) / 2.0;
+        let y = f64::from(row.height()) / 2.0;
+        self.open_or_report(row, x, y, commit_id);
+    }
+
+    fn open_or_report(&self, row: &gtk::Widget, x: f64, y: f64, commit_id: Oid) {
+        if let Err(error) = self.open(row, x, y, commit_id) {
+            crate::gtk_utils::message_box_error(&format!(
+                "Failed to load branch candidates: {error:?}"
+            ));
+        }
     }
 
     fn open(&self, row: &gtk::Widget, x: f64, y: f64, commit_id: Oid) -> Result<(), Error> {

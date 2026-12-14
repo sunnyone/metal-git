@@ -90,6 +90,7 @@ impl CommitWindow {
         top_buttons.append(&revert_button);
 
         let work_tree_files_list_box = gtk::ListBox::new();
+        crate::gtk_utils::set_accessible_label(&work_tree_files_list_box, "Working Directory");
         work_tree_files_list_box.set_activate_on_single_click(false);
         work_tree_files_list_box.set_selection_mode(gtk::SelectionMode::Multiple);
         let work_tree_frame =
@@ -105,15 +106,18 @@ impl CommitWindow {
         left.append(&center_buttons);
 
         let unstage_button = gtk::Button::with_label("^ Unstage");
+        crate::gtk_utils::set_accessible_label(&unstage_button, "Unstage");
         center_buttons.append(&unstage_button);
 
         let center_buttons_spacer = gtk::Box::builder().hexpand(true).build();
         center_buttons.append(&center_buttons_spacer);
 
         let stage_button = gtk::Button::with_label("v Stage");
+        crate::gtk_utils::set_accessible_label(&stage_button, "Stage");
         center_buttons.append(&stage_button);
 
         let staged_files_list_box = gtk::ListBox::new();
+        crate::gtk_utils::set_accessible_label(&staged_files_list_box, "Staging Area");
         staged_files_list_box.set_activate_on_single_click(false);
         staged_files_list_box.set_selection_mode(gtk::SelectionMode::Multiple);
         let staged_frame = build_list_frame("Staging Area", &staged_files_list_box);
@@ -148,6 +152,7 @@ impl CommitWindow {
         right.set_end_child(Some(&bottom));
 
         let message_text_view = gtk::TextView::new();
+        crate::gtk_utils::set_accessible_label(&message_text_view, "Commit message");
         let message_scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Automatic)
             .vscrollbar_policy(gtk::PolicyType::Automatic)

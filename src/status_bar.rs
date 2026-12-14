@@ -17,6 +17,7 @@ impl StatusBar {
         let container = gtk::Box::builder()
             .orientation(gtk::Orientation::Horizontal)
             .spacing(8)
+            .accessible_role(gtk::AccessibleRole::Status)
             .build();
 
         let message_label = gtk::Label::builder()

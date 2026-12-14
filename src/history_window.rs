@@ -194,6 +194,7 @@ impl HistoryWindow {
         let branch_tree_view =
             gtk::ListView::new(Some(branch_tree_selection.clone()), None::<gtk::ListItemFactory>);
         branch_tree_view.add_css_class("branch-tree");
+        gtk_utils::set_accessible_label(&branch_tree_view, "Branches");
         let branch_tree_scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Automatic)
             .vscrollbar_policy(gtk::PolicyType::Automatic)
@@ -251,6 +252,7 @@ impl HistoryWindow {
         let history_list_view =
             gtk::ListView::new(Some(history_selection.clone()), None::<gtk::ListItemFactory>);
         history_list_view.add_css_class("history-list");
+        gtk_utils::set_accessible_label(&history_list_view, "History");
 
         let history_scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Automatic)
@@ -503,6 +505,25 @@ impl HistoryWindow {
 
         self.history_list_view.set_factory(Some(&factory));
 
+        // The branch menu of a row also opens from the keyboard, as context
+        // menus do elsewhere
+        let branch_context_menu = Rc::downgrade(&self.branch_context_menu);
+        let open_menu = gtk::CallbackAction::new(move |list_view, _| {
+            let (Some(menu), Some((row, commit_id))) =
+                (branch_context_menu.upgrade(), selected_history_row(list_view))
+            else {
+                return gtk::glib::Propagation::Proceed;
+            };
+            menu.open_for_row(row.upcast_ref(), commit_id);
+            gtk::glib::Propagation::Stop
+        });
+        let shortcuts = gtk::ShortcutController::new();
+        shortcuts.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("<Shift>F10|Menu"),
+            Some(open_menu),
+        ));
+        self.history_list_view.add_controller(shortcuts);
+
         let graph = self.graph.clone();
         let repository_manager = self.repository_manager.clone();
         let commit_textview = self.commit_textview.clone();
@@ -546,6 +567,14 @@ impl HistoryWindow {
                 // Every local branch keeps the space, so that the names line up
                 check.set_visible(node.kind == BranchTreeKind::LocalBranch);
                 check.set_opacity(if node.is_head { 1.0 } else { 0.0 });
+            }
+            // The check is only drawn: assistive technologies get the name,
+            // and the current branch says so in its description
+            gtk_utils::set_accessible_label(&expander, &node.label);
+            if node.is_head {
+                expander.update_property(&[gtk::accessible::Property::Description("Current branch")]);
+            } else {
+                expander.reset_property(gtk::AccessibleProperty::Description);
             }
             if let Some(label) = content.last_child().and_downcast::<gtk::Label>() {
                 label.set_markup(&branch_tree_markup(&node));
@@ -1075,6 +1104,22 @@ impl HistoryWindow {
     fn refresh_button_clicked(&self) {
         self.refresh();
     }
+}
+
+/// The row of the selected commit, among the rows the list view has made.
+fn selected_history_row(list_view: &gtk::Widget) -> Option<(HistoryRow, git2::Oid)> {
+    let mut child = list_view.first_child();
+    while let Some(item) = child {
+        if item.state_flags().contains(gtk::StateFlags::SELECTED) {
+            if let Some(row) = item.first_child().and_downcast::<HistoryRow>() {
+                if let Some(commit_id) = row.commit_id() {
+                    return Some((row, commit_id));
+                }
+            }
+        }
+        child = item.next_sibling();
+    }
+    None
 }
 
 fn update_selected_commit_widgets(
