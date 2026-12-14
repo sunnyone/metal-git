@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      # The same dev workshop as for development; the actions run below are
+      # defined in .workshop/dev.yaml
+      - uses: canonical/launch-workshop@b9e184e38f49808ced78e25de19483fe02484c46 # v1.0.1
+        with:
+          workshop: dev
+          cache: |
+            rust:cargo-registry
+
+      - name: Build
+        run: workshop run dev -- build --locked
+
+      - name: Unit tests
+        run: workshop run dev -- unit-tests --locked
+
+      - name: End-to-end tests
+        run: workshop run --env METAL_GIT_E2E_TIMEOUT=30 dev -- e2e-tests --locked
+
+      - name: Upload the end-to-end report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-report
+          path: target/e2e-report/
+          if-no-files-found: ignore

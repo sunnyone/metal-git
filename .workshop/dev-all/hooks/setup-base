@@ -17,6 +17,11 @@ apt-get install -y --no-install-recommends \
   libxml2-utils \
   pkg-config
 
+# What the unit tests add: xvfb gives the tests that open GTK windows an X
+# server where there is no display
+apt-get install -y --no-install-recommends \
+  xvfb
+
 # End-to-end test dependencies, as listed in waydriver's Getting Started
 # (https://waydriver.io/getting-started.html): waydriver drives the app
 # through AT-SPI in a headless Mutter session

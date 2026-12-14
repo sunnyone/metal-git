@@ -4,3 +4,15 @@ sdks:
   - name: claude-code
   - name: rust
   - name: project-dev-all
+
+# The same commands run here and in CI (.github/workflows/ci.yml). The tests
+# start a session bus of their own, so they run whether or not there is one
+actions:
+  build: cargo build "$@"
+  unit-tests: |
+    # Some tests open GTK windows, so they need an X server
+    dbus-run-session -- xvfb-run -a cargo test "$@"
+  e2e-tests: |
+    set -e
+    cargo build
+    cd e2e && dbus-run-session -- cargo test "$@"

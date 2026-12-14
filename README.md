@@ -62,7 +62,7 @@ $ cargo build
 $ cd e2e && cargo test
 ```
 
-They run the binary at `target/debug/metal-git`; set `METAL_GIT_BIN` to run another. When a test fails, its AT-SPI tree, a screenshot and the app's output are written to `target/e2e-report/<test name>/`.
+They use your session bus for AT-SPI. Where there is none, run them under `dbus-run-session -- cargo test`. In the Workshop, `workshop run dev -- e2e-tests` builds Metal Git and runs them that way, as CI does. They run the binary at `target/debug/metal-git`; set `METAL_GIT_BIN` to run another. When a test fails, its AT-SPI tree, a screenshot and the app's output are written to `target/e2e-report/<test name>/`.
 
 ## Debian package
 
