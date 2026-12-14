@@ -147,3 +147,119 @@ async fn push_a_new_branch_and_track_it() -> Result<()> {
     assert_eq!(git.rev_parse("feature"), git.rev_parse_in_remote("origin", "feature"));
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejected_push_is_reported() -> Result<()> {
+    let (fixture, other) = cloned_repository();
+    // origin moved on, and the work tree has not fetched it
+    push_from_other(&other, "b.txt", "remote commit");
+    fixture.commit_file("c.txt", "c\n", "local commit");
+    let app = MetalGitApp::launch(&fixture, "a_rejected_push_is_reported").await?;
+    let result = async {
+        let dialog = app.history_window().open_push_dialog().await?;
+        match dialog.push().await {
+            Err(DriverError::UnexpectedDialog(dialog)) => {
+                assert!(dialog.message.starts_with("Push failed: "), "unexpected dialog: {dialog}")
+            }
+            other => panic!("expected the app to report an error, got {:?}", other),
+        }
+        app.dialog().press("Close").await?;
+        Ok(())
+    }
+    .await;
+    app.finish(result).await?;
+
+    let git = fixture.git();
+    assert_eq!(other.rev_parse("HEAD"), git.rev_parse_in_remote("origin", "master"));
+    Ok(())
+}
+
+/// master pushed as "draft", then rewritten locally as "final", so a plain
+/// push cannot go and a force push would replace "draft".
+fn rewritten_repository() -> (Fixture, GitCli) {
+    let (fixture, other) = cloned_repository();
+    fixture.commit_file("b.txt", "draft\n", "draft");
+    let git = fixture.git();
+    git.git(&["push", "-q", "origin", "master"]);
+    fixture.write_file("b.txt", "final\n");
+    git.git(&["commit", "-q", "-a", "--amend", "-m", "final"]);
+    (fixture, other)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn force_push_after_confirming() -> Result<()> {
+    let (fixture, _other) = rewritten_repository();
+    let app = MetalGitApp::launch(&fixture, "force_push_after_confirming").await?;
+    let result = async {
+        let dialog = app.history_window().open_push_dialog().await?;
+        dialog.set_force(true).await?;
+        assert_eq!("Force Push…", dialog.push_button_label().await?);
+
+        let confirmation = dialog.force_push().await?;
+        let question = confirmation.read().await?;
+        assert!(
+            question.message.contains("Force push master to origin/master?"),
+            "unexpected confirmation: {question}"
+        );
+        assert_eq!(vec!["Cancel", "Force Push"], question.buttons);
+        assert_eq!("Force pushed master to origin/master", confirmation.confirm().await?);
+        Ok(())
+    }
+    .await;
+    app.finish(result).await?;
+
+    let git = fixture.git();
+    assert_eq!(git.rev_parse("HEAD"), git.rev_parse_in_remote("origin", "master"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_a_force_push_changes_nothing() -> Result<()> {
+    let (fixture, _other) = rewritten_repository();
+    let draft = fixture.git().rev_parse("origin/master");
+    let app = MetalGitApp::launch(&fixture, "cancelling_a_force_push_changes_nothing").await?;
+    let result = async {
+        let dialog = app.history_window().open_push_dialog().await?;
+        dialog.set_force(true).await?;
+        // Cancel answers only the confirmation; the push dialog stays
+        let dialog = dialog.force_push().await?.cancel().await?;
+        dialog.cancel().await?;
+        Ok(())
+    }
+    .await;
+    app.finish(result).await?;
+
+    assert_eq!(draft, fixture.git().rev_parse_in_remote("origin", "master"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_force_push_is_refused_when_origin_moved_since_the_fetch() -> Result<()> {
+    let (fixture, other) = rewritten_repository();
+    // Somebody builds on "draft" after the work tree last fetched
+    other.git(&["pull", "-q", "origin", "master"]);
+    push_from_other(&other, "c.txt", "other commit");
+    let app = MetalGitApp::launch(
+        &fixture,
+        "a_force_push_is_refused_when_origin_moved_since_the_fetch",
+    )
+    .await?;
+    let result = async {
+        let dialog = app.history_window().open_push_dialog().await?;
+        dialog.set_force(true).await?;
+        match dialog.force_push().await?.confirm().await {
+            Err(DriverError::UnexpectedDialog(dialog)) => {
+                assert!(dialog.message.starts_with("Push failed: "), "unexpected dialog: {dialog}")
+            }
+            other => panic!("expected the app to refuse the push, got {:?}", other),
+        }
+        app.dialog().press("Close").await?;
+        Ok(())
+    }
+    .await;
+    app.finish(result).await?;
+
+    // The other user's commit is still there
+    assert_eq!(other.rev_parse("HEAD"), fixture.git().rev_parse_in_remote("origin", "master"));
+    Ok(())
+}
