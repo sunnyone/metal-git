@@ -1,16 +1,21 @@
 use std::sync::Arc;
 
-use waydriver::{Locator, Session};
+use waydriver::{Locator, PointerButton, Session};
 
-use super::{ensure_no_alert, CommitWindowDriver};
+use super::{ensure_no_alert, wait_for_outcome, xpath_literal, CommitWindowDriver};
 use crate::error::{DriverError, Result};
 
 /// The main window's title ends with " - Metal Git"
 const WINDOW: &str = "//Application[contains(@name, ' - Metal Git')]";
-/// The history is the list without buttons; the branch tree's rows are buttons
-const HISTORY_ROWS: &str = "//List[not(.//Button)]//ListItem";
-/// The toolbar button's name includes its badge ("Commit 1"), so match the start
-const COMMIT_BUTTON: &str = "//Button[starts-with(@name, 'Commit')]";
+const HISTORY_ROWS: &str = "//List[@name='History']//ListItem";
+const COMMIT_BUTTON: &str = "//Button[@name='Commit']";
+/// Each row of the branch tree holds an expander named after the row
+const BRANCH_ROW_NAMES: &str = "//List[@name='Branches']//ListItem/Button";
+const CURRENT_BRANCH_DESCRIPTION: &str = "Current branch";
+/// The context menus are popovers, outside the window in the tree
+const MENU_ITEMS: &str = "//Menu//MenuItem";
+const SUBMENU_ITEM: &str = "//Menu//MenuItem[@expandable='true']";
+const SWITCHED_PREFIX: &str = "Switched to ";
 
 /// The history window: the commit history, the branch tree and the toolbar.
 pub struct HistoryWindowDriver {
@@ -72,12 +77,130 @@ impl HistoryWindowDriver {
 
     /// What the Commit button says about the changes (its tooltip).
     pub async fn commit_button_description(&self) -> Result<String> {
+        self.button_description("Commit").await
+    }
+
+    /// What a toolbar button says about its state (its tooltip): for Pull and
+    /// Push, how many commits they would move and where.
+    pub async fn button_description(&self, name: &str) -> Result<String> {
         Ok(self
             .window()
-            .locate(COMMIT_BUTTON)
+            .locate(&format!("//Button[@name={}]", xpath_literal(name)))
             .description()
             .await?
             .unwrap_or_default())
+    }
+
+    /// The message of the status bar.
+    pub async fn status_message(&self) -> Result<String> {
+        Ok(self
+            .window()
+            .locate("//Status//Label")
+            .first()
+            .name()
+            .await?
+            .unwrap_or_default())
+    }
+
+    /// The labels of the branch tree's rows on screen, top first: the scopes,
+    /// the folders and the references.
+    pub async fn branch_tree_labels(&self) -> Result<Vec<String>> {
+        let rows = self.window().locate(BRANCH_ROW_NAMES).inspect_all().await?;
+        Ok(rows.into_iter().filter_map(|row| row.name).collect())
+    }
+
+    /// The branch the branch tree marks as current.
+    pub async fn current_branch_in_tree(&self) -> Result<Option<String>> {
+        let rows = self.window().locate(BRANCH_ROW_NAMES).inspect_all().await?;
+        Ok(rows
+            .into_iter()
+            .find(|row| row.description.as_deref() == Some(CURRENT_BRANCH_DESCRIPTION))
+            .and_then(|row| row.name))
+    }
+
+    /// Checks out a branch by activating its row in the branch tree, as a
+    /// double click or Enter does. Returns the branch HEAD is on afterwards,
+    /// as the status bar reports it.
+    pub async fn check_out_in_branch_tree(&self, label: &str) -> Result<String> {
+        ensure_no_alert(&self.session).await?;
+        let before = self.status_message().await?;
+        // Activating the row through AT-SPI does not reach the list view, so
+        // select it and press Enter, as a keyboard user does
+        let row = format!(
+            "//List[@name='Branches']//ListItem[Button[@name={}]]",
+            xpath_literal(label)
+        );
+        select_with_pointer(&self.window(), &row).await?;
+        self.session.press_chord("Return").await?;
+        self.wait_for_switch(&before).await
+    }
+
+    /// The number of branches the menu of a history row offers to switch to.
+    /// GTK 4.14 gives menu items no accessible names, so they are counted
+    /// and chosen by position: the order of the menu.
+    pub async fn switch_candidate_count(&self, subject: &str) -> Result<usize> {
+        self.open_switch_submenu(subject).await?;
+        let count = self.candidates().all().await?.len();
+        self.session.press_chord("Escape").await?;
+        self.session.locate(MENU_ITEMS).wait_for_count(0).await.ok();
+        Ok(count)
+    }
+
+    /// Switches with the menu of the history row with this subject, picking
+    /// the candidate at `position` (from 0). The menu is opened from the
+    /// keyboard, with Shift+F10. Returns the branch HEAD is on afterwards.
+    pub async fn switch_from_history_row(&self, subject: &str, position: usize) -> Result<String> {
+        ensure_no_alert(&self.session).await?;
+        let before = self.status_message().await?;
+        self.open_switch_submenu(subject).await?;
+        let candidates = self.candidates().all().await?;
+        let candidate = candidates.get(position).ok_or_else(|| {
+            DriverError::NotFound(format!(
+                "candidate {} of {} in the menu of '{}'",
+                position,
+                candidates.len(),
+                subject
+            ))
+        })?;
+        candidate.click().await?;
+        self.wait_for_switch(&before).await
+    }
+
+    /// Selects the row, opens its menu and enters "Switch branch".
+    async fn open_switch_submenu(&self, subject: &str) -> Result<()> {
+        let row = format!(
+            "{}[.//Label[contains(@name, {})]]",
+            HISTORY_ROWS,
+            xpath_literal(subject)
+        );
+        select_with_pointer(&self.window(), &row).await?;
+        self.session.press_chord("Shift+F10").await?;
+        let submenu = self.session.locate(SUBMENU_ITEM).first();
+        submenu.wait_for_visible().await?;
+        self.session.press_chord("Right").await?;
+        self.candidates().first().wait_for_visible().await?;
+        Ok(())
+    }
+
+    /// The candidates of the open submenu, without its back button.
+    fn candidates(&self) -> Locator {
+        self.session
+            .locate(&format!("{}[not(@expandable='true')]", MENU_ITEMS))
+    }
+
+    /// Waits until the status bar reports a finished switch, and returns the
+    /// branch it names.
+    async fn wait_for_switch(&self, before: &str) -> Result<String> {
+        let message = std::sync::Mutex::new(String::new());
+        wait_for_outcome(&self.session, "the switch to finish", || async {
+            let status = self.status_message().await?;
+            let done = status.starts_with(SWITCHED_PREFIX) && status != before;
+            *message.lock().unwrap() = status;
+            Ok(done)
+        })
+        .await?;
+        let message = message.into_inner().unwrap();
+        Ok(message[SWITCHED_PREFIX.len()..].to_string())
     }
 
     /// Presses Commit and returns the commit window it opens.
@@ -88,6 +211,20 @@ impl HistoryWindowDriver {
         commit_window.wait_until_shown().await?;
         Ok(commit_window)
     }
+}
+
+/// Clicks the row `xpath` matches and waits until it holds the selection
+/// and the keyboard focus, itself or in a child, so that keys pressed next
+/// reach it.
+async fn select_with_pointer(window: &Locator, xpath: &str) -> Result<()> {
+    let row = window.locate(xpath);
+    row.pointer_click(PointerButton::Left).await?;
+    row.wait_for_selected().await?;
+    window
+        .locate(&format!("{xpath}[@focused='true' or .//*[@focused='true']]"))
+        .wait_for_visible()
+        .await?;
+    Ok(())
 }
 
 /// "[master] [origin/master] subject" -> "subject"

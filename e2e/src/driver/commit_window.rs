@@ -6,8 +6,7 @@ use super::{ensure_no_alert, wait_for_outcome, xpath_literal};
 use crate::error::Result;
 
 const WINDOW: &str = "//Application[@name='Commit Window']";
-/// The diff view is a text box too, but only the message is editable
-const MESSAGE: &str = "//TextBox[@editable='true']";
+const MESSAGE: &str = "//TextBox[@name='Commit message']";
 const CONTROL_L: u32 = 0xffe3;
 
 /// The two file lists of the commit window.
@@ -41,11 +40,8 @@ impl CommitWindowDriver {
     }
 
     fn list(&self, area: FileArea) -> Locator {
-        // Each list sits in a frame whose title is a label
-        self.window().locate(&format!(
-            "//Group[Label[@name={}]]//List",
-            xpath_literal(area.title())
-        ))
+        self.window()
+            .locate(&format!("//List[@name={}]", xpath_literal(area.title())))
     }
 
     fn row(&self, area: FileArea, path: &str) -> Locator {
@@ -93,7 +89,7 @@ impl CommitWindowDriver {
     pub async fn stage(&self, paths: &[&str]) -> Result<()> {
         ensure_no_alert(&self.session).await?;
         self.select(FileArea::WorkingDirectory, paths).await?;
-        self.window().locate("//Button[@name='v Stage']").click().await?;
+        self.window().locate("//Button[@name='Stage']").click().await?;
         self.wait_for_files(FileArea::StagingArea, paths, true, "the files to be staged")
             .await
     }
@@ -102,7 +98,7 @@ impl CommitWindowDriver {
     pub async fn unstage(&self, paths: &[&str]) -> Result<()> {
         ensure_no_alert(&self.session).await?;
         self.select(FileArea::StagingArea, paths).await?;
-        self.window().locate("//Button[@name='^ Unstage']").click().await?;
+        self.window().locate("//Button[@name='Unstage']").click().await?;
         self.wait_for_files(FileArea::StagingArea, paths, false, "the files to be unstaged")
             .await
     }

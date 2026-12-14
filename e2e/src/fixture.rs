@@ -8,8 +8,10 @@ use crate::git_cli::GitCli;
 ///
 /// ```text
 /// <temp>/
-/// ├── work/   the repository the app opens
-/// └── home/   HOME, so neither git nor the app reads the user's global settings
+/// ├── work/        the repository the app opens
+/// ├── home/        HOME, so neither git nor the app reads the user's global settings
+/// ├── origin.git/  a bare remote, once `add_remote` makes one
+/// └── other/       another clone of the remote, once `other_clone` makes one
 /// ```
 pub struct Fixture {
     _temp: TempDir,
@@ -73,6 +75,35 @@ impl Fixture {
         let git = self.git();
         git.git(&["add", path]);
         git.git(&["commit", "-q", "-m", message]);
+    }
+}
+
+impl Fixture {
+    /// Makes a bare repository next to the work tree, adds it as a remote of
+    /// the work tree and returns its path. Nothing is pushed yet.
+    pub fn add_remote(&self, name: &str) -> PathBuf {
+        let remote = self.root().join(format!("{name}.git"));
+        let git = GitCli::new(self.root(), &self.home);
+        git.git(&["init", "-q", "--bare", "-b", "master", remote.to_str().unwrap()]);
+        self.git()
+            .git(&["remote", "add", name, remote.to_str().unwrap()]);
+        remote
+    }
+
+    /// Clones a remote into `<temp>/other`, a second user of it, so a test
+    /// can push commits the work tree has not seen. Returns its git.
+    pub fn other_clone(&self, remote: &Path) -> GitCli {
+        let other = self.root().join("other");
+        GitCli::new(self.root(), &self.home).git(&[
+            "clone",
+            "-q",
+            remote.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ]);
+        let git = GitCli::new(&other, &self.home);
+        git.git(&["config", "user.name", "Other"]);
+        git.git(&["config", "user.email", "other@example.com"]);
+        git
     }
 }
 

@@ -19,6 +19,11 @@ impl GitCli {
         }
     }
 
+    /// The directory git runs in.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// Runs git with the given arguments and returns its standard output.
     /// Panics when git fails, since that means the test itself is wrong.
     pub fn git(&self, args: &[&str]) -> String {
@@ -85,6 +90,15 @@ impl GitCli {
     }
 
     /// The contents of a file in the work tree, or None when it does not exist.
+    /// The upstream of a local branch, like `origin/master`.
+    pub fn upstream(&self, branch: &str) -> Option<String> {
+        let spec = format!("{branch}@{{upstream}}");
+        if !self.succeeds(&["rev-parse", "--abbrev-ref", &spec]) {
+            return None;
+        }
+        Some(self.git(&["rev-parse", "--abbrev-ref", &spec]).trim().to_string())
+    }
+
     pub fn file(&self, path: &str) -> Option<String> {
         std::fs::read_to_string(self.dir.join(path)).ok()
     }

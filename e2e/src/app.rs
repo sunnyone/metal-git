@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use waydriver::{CompositorRuntime, Session, SessionConfig};
+use waydriver::{CompositorRuntime, GSettingEntry, GSettingsConfig, Session, SessionConfig};
 use waydriver_capture_mutter::MutterCapture;
 use waydriver_compositor_mutter::MutterCompositor;
 use waydriver_input_mutter::MutterInput;
@@ -44,7 +44,17 @@ impl MetalGitApp {
             DriverError::Setup(format!("failed to link {}: {}", link.display(), error))
         })?;
 
-        let mut compositor = MutterCompositor::new();
+        // waydriver turns AT-SPI's window-relative positions into screen
+        // positions by assuming the window is centered on the screen, so let
+        // mutter center every window it places
+        let mut compositor = MutterCompositor::new().with_gsettings(GSettingsConfig {
+            isolated: true,
+            initial: vec![GSettingEntry {
+                schema: "org.gnome.mutter".to_string(),
+                key: "center-new-windows".to_string(),
+                value: "true".to_string(),
+            }],
+        });
         compositor.start(None, None).await?;
         let state = compositor
             .state()
