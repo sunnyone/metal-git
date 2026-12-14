@@ -692,3 +692,15 @@ fn install_css() {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{escape_mnemonic, strip_mnemonic};
+
+    #[test]
+    fn strip_mnemonic_drops_the_marker_and_keeps_escaped_underscores() {
+        assert_eq!("Force push (with lease)", strip_mnemonic("_Force push (with lease)"));
+        let label = format!("Set {} as _upstream", escape_mnemonic("origin/my_branch"));
+        assert_eq!("Set origin/my_branch as upstream", strip_mnemonic(&label));
+    }
+}
