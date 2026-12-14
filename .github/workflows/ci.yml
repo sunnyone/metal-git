@@ -13,27 +13,39 @@ concurrency:
 jobs:
   test:
     name: Build and test
-    runs-on: ubuntu-latest
+    # The workshop's base, so that setup-base installs the same packages
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
 
-      # The same dev workshop as for development; the actions run below are
-      # defined in .workshop/dev.yaml
-      - uses: canonical/launch-workshop@b9e184e38f49808ced78e25de19483fe02484c46 # v1.0.1
-        with:
-          workshop: dev
-          cache: |
-            rust:cargo-registry
+      # Without a workshop: the dev-all SDK's setup-base hook installs the
+      # packages on the runner itself, and the runner's Rust builds
+      - name: Install packages
+        run: sudo .workshop/dev-all/hooks/setup-base
 
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-${{ hashFiles('Cargo.lock', 'e2e/Cargo.lock') }}
+          restore-keys: cargo-registry-
+
+      # The same commands as the actions in .workshop/dev.yaml
       - name: Build
-        run: workshop run dev -- build --locked
+        run: cargo build --locked
 
       - name: Unit tests
-        run: workshop run dev -- unit-tests --locked
+        # Some tests open GTK windows, so they need an X server
+        run: dbus-run-session -- xvfb-run -a cargo test --locked
 
       - name: End-to-end tests
-        run: workshop run --env METAL_GIT_E2E_TIMEOUT=30 dev -- e2e-tests --locked
+        run: |
+          cargo build
+          cd e2e && dbus-run-session -- cargo test --locked
+        env:
+          METAL_GIT_E2E_TIMEOUT: 30
 
       - name: Upload the end-to-end report
         if: failure()
