@@ -1,5 +1,7 @@
 name: dev-all
 version: "0.1"
-summary: Build dependencies for metal-git
+summary: Build and end-to-end test dependencies for metal-git
 description: |
   Installs native build tools and development libraries for metal-git,
+  and the packages its end-to-end tests need to drive the app through
+  AT-SPI in a headless Mutter session.

@@ -37,6 +37,33 @@ On Ubuntu 24.04 or later:
 $ sudo apt install libgtk-4-dev libgit2-dev libglib2.0-dev-bin cmake
 ```
 
+## End-to-end test dependencies
+
+The end-to-end tests run Metal Git as a separate process and drive it from outside through AT-SPI with [waydriver](https://docs.rs/crate/waydriver), which starts a headless Mutter session for each test. They run on Linux only, and need more packages than the build does. Metal Git itself does not need them to build or run.
+
+On Ubuntu 24.04 or later, install what waydriver needs, as listed in its [Getting Started](https://waydriver.io/getting-started.html), and the two packages Metal Git's tests add:
+
+```bash
+# waydriver
+$ sudo apt install pkg-config libglib2.0-dev libgstreamer1.0-dev \
+    libgstreamer-plugins-base1.0-dev mutter pipewire wireplumber \
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+    gstreamer1.0-pipewire at-spi2-core dbus
+# Metal Git's tests
+$ sudo apt install git librsvg2-common
+```
+
+The tests check the repository with `git`. `librsvg2-common` draws the app's icons, so that the screenshot of a failed test is readable; a desktop usually has it already.
+
+Build Metal Git, then run the tests in `e2e/`:
+
+```bash
+$ cargo build
+$ cd e2e && cargo test
+```
+
+They run the binary at `target/debug/metal-git`; set `METAL_GIT_BIN` to run another. When a test fails, its AT-SPI tree, a screenshot and the app's output are written to `target/e2e-report/<test name>/`.
+
 ## Debian package
 
 Build a `.deb` package with [cargo-deb](https://github.com/kornelski/cargo-deb) and install it:
