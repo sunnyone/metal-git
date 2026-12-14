@@ -26,6 +26,10 @@ jobs:
           cache: |
             rust:cargo-registry
 
+      # How long each part of the launch took
+      - name: Workshop launch tasks
+        run: workshop tasks
+
       - name: Build
         run: workshop run dev -- build --locked
 
