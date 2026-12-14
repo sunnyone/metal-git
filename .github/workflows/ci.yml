@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test
+    # The release the install scripts are written for
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      # The packages go on the runner itself, and the runner's Rust builds
+      - name: Install build dependencies
+        run: sudo scripts/install-build-deps.sh
+
+      - name: Install end-to-end test dependencies
+        run: sudo scripts/install-e2e-deps.sh
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-${{ hashFiles('Cargo.lock', 'e2e/Cargo.lock') }}
+          restore-keys: cargo-registry-
+
+      # The same commands as the actions in .workshop/dev.yaml
+      - name: Build
+        run: cargo build --locked
+
+      - name: Unit tests
+        # Some tests open GTK windows, so they need an X server
+        run: dbus-run-session -- xvfb-run -a cargo test --locked
+
+      - name: End-to-end tests
+        run: |
+          cargo build
+          cd e2e && dbus-run-session -- cargo test --locked
+        env:
+          METAL_GIT_E2E_TIMEOUT: 30
+
+      - name: Upload the end-to-end report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-report
+          path: target/e2e-report/
+          if-no-files-found: ignore

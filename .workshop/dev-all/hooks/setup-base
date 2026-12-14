@@ -1,41 +1,8 @@
 #!/bin/sh
 set -eu
 
-export DEBIAN_FRONTEND=noninteractive
-
-apt-get update
-
-# Build dependencies
-apt-get install -y --no-install-recommends \
-  build-essential \
-  ca-certificates \
-  cmake \
-  libgit2-dev \
-  libglib2.0-dev-bin \
-  libgtk-4-dev \
-  libssl-dev \
-  libxml2-utils \
-  pkg-config
-
-# End-to-end test dependencies, as listed in waydriver's Getting Started
-# (https://waydriver.io/getting-started.html): waydriver drives the app
-# through AT-SPI in a headless Mutter session
-apt-get install -y --no-install-recommends \
-  pkg-config \
-  libglib2.0-dev \
-  libgstreamer1.0-dev \
-  libgstreamer-plugins-base1.0-dev \
-  mutter \
-  pipewire \
-  wireplumber \
-  gstreamer1.0-plugins-base \
-  gstreamer1.0-plugins-good \
-  gstreamer1.0-pipewire \
-  at-spi2-core \
-  dbus
-
-# What Metal Git's end-to-end tests add: git to check the repository, and
-# librsvg2-common to draw the app's icons in failure screenshots
-apt-get install -y --no-install-recommends \
-  git \
-  librsvg2-common
+# Copies of the project's scripts/, made by ../copy-scripts.sh, since
+# setup-base runs before the project is mounted. $SDK is where Workshop
+# puts this SDK's files
+sh "$SDK/install-build-deps.sh"
+sh "$SDK/install-e2e-deps.sh"

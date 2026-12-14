@@ -31,29 +31,25 @@ If `glib-compile-resources` is missing, install the GLib development tools packa
 
 ## Ubuntu packages
 
-On Ubuntu 24.04 or later:
+On Ubuntu 24.04 or later, install the packages for the build and the unit tests with:
 
 ```bash
-$ sudo apt install libgtk-4-dev libgit2-dev libglib2.0-dev-bin cmake
+$ sudo scripts/install-build-deps.sh
 ```
+
+The script lists the packages it installs. It includes `xvfb`, which only the unit tests need, where there is no display. On another distribution, install their counterparts.
 
 ## End-to-end test dependencies
 
 The end-to-end tests run Metal Git as a separate process and drive it from outside through AT-SPI with [waydriver](https://docs.rs/crate/waydriver), which starts a headless Mutter session for each test. They run on Linux only, and need more packages than the build does. Metal Git itself does not need them to build or run.
 
-On Ubuntu 24.04 or later, install what waydriver needs, as listed in its [Getting Started](https://waydriver.io/getting-started.html), and the two packages Metal Git's tests add:
+On Ubuntu 24.04 or later, install them with:
 
 ```bash
-# waydriver
-$ sudo apt install pkg-config libglib2.0-dev libgstreamer1.0-dev \
-    libgstreamer-plugins-base1.0-dev mutter pipewire wireplumber \
-    gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-    gstreamer1.0-pipewire at-spi2-core dbus
-# Metal Git's tests
-$ sudo apt install git librsvg2-common
+$ sudo scripts/install-e2e-deps.sh
 ```
 
-The tests check the repository with `git`. `librsvg2-common` draws the app's icons, so that the screenshot of a failed test is readable; a desktop usually has it already.
+The script installs what waydriver needs, as listed in its [Getting Started](https://waydriver.io/getting-started.html), and two packages of the tests' own: `git`, to check the repository, and `librsvg2-common`, to draw the app's icons so that the screenshot of a failed test is readable.
 
 Build Metal Git, then run the tests in `e2e/`:
 
@@ -62,7 +58,7 @@ $ cargo build
 $ cd e2e && cargo test
 ```
 
-They run the binary at `target/debug/metal-git`; set `METAL_GIT_BIN` to run another. When a test fails, its AT-SPI tree, a screenshot and the app's output are written to `target/e2e-report/<test name>/`.
+They use your session bus for AT-SPI. Where there is none, run them under `dbus-run-session -- cargo test`. In the Workshop, `workshop run dev -- e2e-tests` builds Metal Git and runs them that way. They run the binary at `target/debug/metal-git`; set `METAL_GIT_BIN` to run another. When a test fails, its AT-SPI tree, a screenshot and the app's output are written to `target/e2e-report/<test name>/`.
 
 ## Debian package
 
