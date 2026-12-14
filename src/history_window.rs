@@ -478,6 +478,25 @@ impl HistoryWindow {
 
         self.history_list_view.set_factory(Some(&factory));
 
+        // The branch menu of a row also opens from the keyboard, as context
+        // menus do elsewhere
+        let branch_context_menu = Rc::downgrade(&self.branch_context_menu);
+        let open_menu = gtk::CallbackAction::new(move |list_view, _| {
+            let (Some(menu), Some((row, commit_id))) =
+                (branch_context_menu.upgrade(), selected_history_row(list_view))
+            else {
+                return gtk::glib::Propagation::Proceed;
+            };
+            menu.open_for_row(row.upcast_ref(), commit_id);
+            gtk::glib::Propagation::Stop
+        });
+        let shortcuts = gtk::ShortcutController::new();
+        shortcuts.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("<Shift>F10|Menu"),
+            Some(open_menu),
+        ));
+        self.history_list_view.add_controller(shortcuts);
+
         let graph = self.graph.clone();
         let repository_manager = self.repository_manager.clone();
         let commit_textview = self.commit_textview.clone();
@@ -1037,6 +1056,22 @@ impl HistoryWindow {
     fn refresh_button_clicked(&self) {
         self.refresh();
     }
+}
+
+/// The row of the selected commit, among the rows the list view has made.
+fn selected_history_row(list_view: &gtk::Widget) -> Option<(HistoryRow, git2::Oid)> {
+    let mut child = list_view.first_child();
+    while let Some(item) = child {
+        if item.state_flags().contains(gtk::StateFlags::SELECTED) {
+            if let Some(row) = item.first_child().and_downcast::<HistoryRow>() {
+                if let Some(commit_id) = row.commit_id() {
+                    return Some((row, commit_id));
+                }
+            }
+        }
+        child = item.next_sibling();
+    }
+    None
 }
 
 fn update_selected_commit_widgets(
