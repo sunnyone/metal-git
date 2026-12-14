@@ -1,3 +1,4 @@
+use crate::gtk_utils;
 use crate::push_operation::{self, commit_count_text, ConfirmMode};
 use crate::remote_operation::{self, PushOptions, PushPreview, PushRequest, PushTarget};
 use crate::repository_manager::RepositoryManager;
@@ -143,8 +144,10 @@ impl PushDialog {
             .spacing(4)
             .margin_start(12)
             .build();
-        let upstream_check = gtk::CheckButton::new();
-        let force_check = gtk::CheckButton::with_label("Force push (with lease)");
+        // Alt+U and Alt+F toggle the options from the keyboard
+        let upstream_check = gtk::CheckButton::builder().use_underline(true).build();
+        let force_check = gtk::CheckButton::builder().use_underline(true).build();
+        set_check_label(&force_check, "_Force push (with lease)");
         options_box.append(&upstream_check);
         options_box.append(&force_check);
         root.append(&options_box);
@@ -364,13 +367,16 @@ impl PushDialog {
 
     fn update_upstream_check(&self, destination: &str, preview: &PushPreview, target_changed: bool) {
         if preview.upstream.as_deref() == Some(destination) {
-            self.upstream_check.set_label(Some(&format!("Set as upstream (already {})", destination)));
+            set_check_label(
+                &self.upstream_check,
+                &format!("Set as _upstream (already {})", escape_mnemonic(destination)),
+            );
             self.upstream_check.set_active(true);
             self.upstream_check.set_sensitive(false);
             return;
         }
 
-        self.upstream_check.set_label(Some(&format!("Set {} as upstream", destination)));
+        set_check_label(&self.upstream_check, &format!("Set {} as _upstream", escape_mnemonic(destination)));
         self.upstream_check.set_sensitive(true);
         // Pushing somewhere else should not move an existing upstream unless asked
         if target_changed {
@@ -602,6 +608,34 @@ fn format_thousands(value: usize) -> String {
         out.push(digit);
     }
     out
+}
+
+/// Keeps an underscore in a branch name from being read as a mnemonic.
+fn escape_mnemonic(text: &str) -> String {
+    text.replace('_', "__")
+}
+
+/// The text a label with a mnemonic shows: "_Force" -> "Force", "a__b" -> "a_b".
+fn strip_mnemonic(text: &str) -> String {
+    let mut stripped = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '_' {
+            if let Some(next) = chars.next() {
+                stripped.push(next);
+            }
+        } else {
+            stripped.push(c);
+        }
+    }
+    stripped
+}
+
+/// Sets a check button's label with a mnemonic. GTK 4.14 would otherwise
+/// give assistive technologies the label with its underscores.
+fn set_check_label(check: &gtk::CheckButton, label: &str) {
+    check.set_label(Some(label));
+    gtk_utils::set_accessible_label(check, &strip_mnemonic(label));
 }
 
 fn section_label(text: &str) -> gtk::Label {
