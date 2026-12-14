@@ -188,6 +188,7 @@ impl HistoryWindow {
         let branch_tree_view =
             gtk::ListView::new(Some(branch_tree_selection.clone()), None::<gtk::ListItemFactory>);
         branch_tree_view.add_css_class("branch-tree");
+        gtk_utils::set_accessible_label(&branch_tree_view, "Branches");
         let branch_tree_scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Automatic)
             .vscrollbar_policy(gtk::PolicyType::Automatic)
@@ -245,6 +246,7 @@ impl HistoryWindow {
         let history_list_view =
             gtk::ListView::new(Some(history_selection.clone()), None::<gtk::ListItemFactory>);
         history_list_view.add_css_class("history-list");
+        gtk_utils::set_accessible_label(&history_list_view, "History");
 
         let history_scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Automatic)

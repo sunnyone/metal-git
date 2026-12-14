@@ -20,10 +20,21 @@ pub fn message_box_error(message: &str) {
 
 pub fn icon_button(icon_name: &str, label: &str) -> gtk::Button {
     let content = icon_button_content(icon_name, label);
-    gtk::Button::builder()
+    let button = gtk::Button::builder()
         .child(&content)
         .tooltip_text(label)
-        .build()
+        .build();
+    set_accessible_label(&button, label);
+    button
+}
+
+/// Names a widget for assistive technologies. A button otherwise takes its
+/// name from everything it shows, a badge included ("Commit 1"), or from
+/// its label as written ("v Stage").
+pub fn set_accessible_label(widget: &impl IsA<gtk::Accessible>, label: &str) {
+    // A button made with a label is named by that label, which would win
+    widget.reset_relation(gtk::AccessibleRelation::LabelledBy);
+    widget.update_property(&[gtk::accessible::Property::Label(label)]);
 }
 
 fn icon_button_content(icon_name: &str, label: &str) -> gtk::Box {
@@ -60,6 +71,9 @@ impl BadgeButton {
             .child(&content)
             .tooltip_text(label)
             .build();
+        // The badge and the tooltip, which tells what it counts, reach
+        // assistive technologies as the description
+        set_accessible_label(&button, label);
         BadgeButton { button, badge }
     }
 
