@@ -12,6 +12,7 @@ use std::str;
 use git2::build::CheckoutBuilder;
 use git2::Error;
 
+use crate::commit_operation;
 use crate::diff::DiffTarget;
 use crate::diff_view::DiffViewer;
 use crate::repository_ext::RepositoryExt;
@@ -290,10 +291,7 @@ impl CommitWindow {
             if state.intersects(gdk::ModifierType::CONTROL_MASK)
                 && (key == gdk::Key::Return || key == gdk::Key::KP_Enter)
             {
-                dialog_when_error!(
-                    "Failed to commit: {:?}",
-                    w.upgrade().unwrap().commit_or_amend()
-                );
+                w.upgrade().unwrap().commit_requested();
                 return Propagation::Stop;
             }
 
@@ -311,11 +309,16 @@ impl CommitWindow {
 
         let w = Rc::downgrade(self);
         self.commit_button.connect_clicked(move |_| {
-            dialog_when_error!(
-                "Failed to commit: {:?}",
-                w.upgrade().unwrap().commit_or_amend()
-            );
+            w.upgrade().unwrap().commit_requested();
         });
+
+        let w = Rc::downgrade(self);
+        self.message_text_view.buffer().connect_changed(move |_| {
+            if let Some(commit_window) = w.upgrade() {
+                commit_window.update_commit_button();
+            }
+        });
+        self.update_commit_button();
     }
 
     fn files_for_tree_type(&self, tree_type: TreeType) -> &RefCell<Vec<String>> {
@@ -484,7 +487,7 @@ impl CommitWindow {
     fn amend_checkbutton_clicked(&self) -> Result<(), Error> {
         let to_amend = self.amend_checkbutton.is_active();
         let commit_message = self.get_commit_message();
-        if !to_amend || !commit_message.is_empty() {
+        if !to_amend || !commit_operation::is_empty_message(&commit_message) {
             return Ok(());
         }
 
@@ -513,39 +516,8 @@ impl CommitWindow {
     }
 
     fn commit(&self, to_amend: bool) -> Result<(), Error> {
-        let message = self.get_commit_message();
-
         let repo = self.repository_manager.open()?;
-        let signature = repo.signature()?;
-
-        let head_ref = repo.head()?;
-        let head_object = head_ref.peel(git2::ObjectType::Commit)?;
-        let head_commit = head_object.as_commit().unwrap();
-
-        let mut index = repo.index()?;
-        let tree_oid = index.write_tree()?;
-        let tree_object = repo.find_object(tree_oid, Some(git2::ObjectType::Tree))?;
-        let tree = tree_object.as_tree().unwrap();
-
-        if !to_amend {
-            repo.commit(
-                Some("HEAD"),
-                &signature,
-                &signature,
-                &message,
-                tree,
-                &[head_commit],
-            )?;
-        } else {
-            head_commit.amend(
-                Some("HEAD"),
-                Some(&signature),
-                Some(&signature),
-                None,
-                Some(&message),
-                Some(tree),
-            )?;
-        }
+        commit_operation::commit_index(&repo, &self.get_commit_message(), to_amend)?;
 
         self.refresh();
         self.set_commit_message("");
@@ -556,6 +528,28 @@ impl CommitWindow {
 
     fn commit_or_amend(&self) -> Result<(), Error> {
         self.commit(self.amend_checkbutton.is_active())
+    }
+
+    /// Commits from the Commit button or Ctrl+Enter. The button cannot be
+    /// pressed with an empty message, but Ctrl+Enter can, so it says why.
+    fn commit_requested(&self) {
+        if commit_operation::is_empty_message(&self.get_commit_message()) {
+            crate::gtk_utils::message_box_error(commit_operation::EMPTY_MESSAGE_ERROR);
+            return;
+        }
+
+        dialog_when_error!("Failed to commit: {:?}", self.commit_or_amend());
+    }
+
+    /// Lets the Commit button be pressed only with a message to commit.
+    fn update_commit_button(&self) {
+        let is_empty = commit_operation::is_empty_message(&self.get_commit_message());
+        self.commit_button.set_sensitive(!is_empty);
+        self.commit_button.set_tooltip_text(if is_empty {
+            Some("Enter a commit message to commit")
+        } else {
+            None
+        });
     }
 
     pub fn show(&self) {
