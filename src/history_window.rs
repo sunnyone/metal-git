@@ -541,6 +541,14 @@ impl HistoryWindow {
                 check.set_visible(node.kind == BranchTreeKind::LocalBranch);
                 check.set_opacity(if node.is_head { 1.0 } else { 0.0 });
             }
+            // The check is only drawn: assistive technologies get the name,
+            // and the current branch says so in its description
+            gtk_utils::set_accessible_label(&expander, &node.label);
+            if node.is_head {
+                expander.update_property(&[gtk::accessible::Property::Description("Current branch")]);
+            } else {
+                expander.reset_property(gtk::AccessibleProperty::Description);
+            }
             if let Some(label) = content.last_child().and_downcast::<gtk::Label>() {
                 label.set_markup(&branch_tree_markup(&node));
                 label.set_css_classes(match node.kind {
