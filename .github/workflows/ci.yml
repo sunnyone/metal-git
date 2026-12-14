@@ -13,16 +13,18 @@ concurrency:
 jobs:
   test:
     name: Build and test
-    # The workshop's base, so that setup-base installs the same packages
+    # The release the install scripts are written for
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
 
-      # Without a workshop: the dev-all SDK's setup-base hook installs the
-      # packages on the runner itself, and the runner's Rust builds
-      - name: Install packages
-        run: sudo .workshop/dev-all/hooks/setup-base
+      # The packages go on the runner itself, and the runner's Rust builds
+      - name: Install build dependencies
+        run: sudo scripts/install-build-deps.sh
+
+      - name: Install end-to-end test dependencies
+        run: sudo scripts/install-e2e-deps.sh
 
       - uses: actions/cache@v6
         with:
