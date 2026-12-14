@@ -89,7 +89,6 @@ impl GitCli {
         self.git(&["rev-list", "--count", rev]).trim().parse().unwrap()
     }
 
-    /// The contents of a file in the work tree, or None when it does not exist.
     /// The upstream of a local branch, like `origin/master`.
     pub fn upstream(&self, branch: &str) -> Option<String> {
         let spec = format!("{branch}@{{upstream}}");
@@ -99,6 +98,15 @@ impl GitCli {
         Some(self.git(&["rev-parse", "--abbrev-ref", &spec]).trim().to_string())
     }
 
+    /// The commit a branch points at in the remote itself, asked over the
+    /// wire rather than read from the remote-tracking branch.
+    pub fn rev_parse_in_remote(&self, remote: &str, branch: &str) -> Option<String> {
+        let refname = format!("refs/heads/{branch}");
+        let output = self.git(&["ls-remote", remote, &refname]);
+        output.split_whitespace().next().map(str::to_string)
+    }
+
+    /// The contents of a file in the work tree, or None when it does not exist.
     pub fn file(&self, path: &str) -> Option<String> {
         std::fs::read_to_string(self.dir.join(path)).ok()
     }

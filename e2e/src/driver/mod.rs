@@ -5,9 +5,11 @@
 
 mod commit_window;
 mod history_window;
+mod push_dialog;
 
 pub use commit_window::{CommitWindowDriver, FileArea};
 pub use history_window::HistoryWindowDriver;
+pub use push_dialog::PushDialogDriver;
 
 use std::future::Future;
 use std::sync::Arc;
@@ -78,6 +80,29 @@ where
         }
         tokio::time::sleep(POLL_INTERVAL).await;
     }
+}
+
+/// Waits until the history window's status bar shows a message that differs
+/// from `before` and that `finished` accepts, and returns it.
+///
+/// A long operation ends with a message of its own, so this is how its end
+/// is seen. Two operations that end with the same message one after the
+/// other cannot be told apart this way.
+async fn wait_for_status(
+    session: &Arc<Session>,
+    before: &str,
+    what: &str,
+    finished: impl Fn(&str) -> bool,
+) -> Result<String> {
+    let message = std::sync::Mutex::new(String::new());
+    wait_for_outcome(session, what, || async {
+        let status = history_window::status_message(session).await?;
+        let done = status != before && finished(&status);
+        *message.lock().unwrap() = status;
+        Ok(done)
+    })
+    .await?;
+    Ok(message.into_inner().unwrap())
 }
 
 /// Quotes a string for an XPath 1.0 literal.

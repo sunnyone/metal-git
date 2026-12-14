@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use waydriver::{Locator, PointerButton, Session};
 
-use super::{ensure_no_alert, wait_for_outcome, xpath_literal, CommitWindowDriver};
+use super::{ensure_no_alert, wait_for_status, xpath_literal, CommitWindowDriver, PushDialogDriver};
 use crate::error::{DriverError, Result};
 
 /// The main window's title ends with " - Metal Git"
@@ -93,13 +93,7 @@ impl HistoryWindowDriver {
 
     /// The message of the status bar.
     pub async fn status_message(&self) -> Result<String> {
-        Ok(self
-            .window()
-            .locate("//Status//Label")
-            .first()
-            .name()
-            .await?
-            .unwrap_or_default())
+        status_message(&self.session).await
     }
 
     /// The labels of the branch tree's rows on screen, top first: the scopes,
@@ -191,16 +185,55 @@ impl HistoryWindowDriver {
     /// Waits until the status bar reports a finished switch, and returns the
     /// branch it names.
     async fn wait_for_switch(&self, before: &str) -> Result<String> {
-        let message = std::sync::Mutex::new(String::new());
-        wait_for_outcome(&self.session, "the switch to finish", || async {
-            let status = self.status_message().await?;
-            let done = status.starts_with(SWITCHED_PREFIX) && status != before;
-            *message.lock().unwrap() = status;
-            Ok(done)
+        let message = wait_for_status(&self.session, before, "the switch to finish", |message| {
+            message.starts_with(SWITCHED_PREFIX)
         })
         .await?;
-        let message = message.into_inner().unwrap();
         Ok(message[SWITCHED_PREFIX.len()..].to_string())
+    }
+
+    /// Presses Fetch and waits until it finishes. Returns the status bar's
+    /// message, like "Fetched origin: 3 objects (250 B)".
+    pub async fn fetch(&self) -> Result<String> {
+        self.press_and_wait_for_status("Fetch", "the fetch to finish", |message| {
+            message.starts_with("Fetched ") || message == "No remotes to fetch"
+        })
+        .await
+    }
+
+    /// Presses Pull and waits until it finishes. Returns the status bar's
+    /// message, like "Pulled 1 commit from origin/master into master".
+    pub async fn pull(&self) -> Result<String> {
+        self.press_and_wait_for_status("Pull", "the pull to finish", |message| {
+            message.starts_with("Pulled ") || message.contains(" is already up to date with ")
+        })
+        .await
+    }
+
+    /// Presses Push and returns the push dialog it opens.
+    pub async fn open_push_dialog(&self) -> Result<PushDialogDriver> {
+        ensure_no_alert(&self.session).await?;
+        let before = self.status_message().await?;
+        self.window().locate("//Button[@name='Push']").click().await?;
+        let dialog = PushDialogDriver::new(self.session.clone(), before);
+        dialog.wait_until_ready().await?;
+        Ok(dialog)
+    }
+
+    async fn press_and_wait_for_status(
+        &self,
+        button: &str,
+        what: &str,
+        finished: impl Fn(&str) -> bool,
+    ) -> Result<String> {
+        ensure_no_alert(&self.session).await?;
+        let before = self.status_message().await?;
+        let button = self
+            .window()
+            .locate(&format!("//Button[@name={}]", xpath_literal(button)));
+        button.wait_for_enabled().await?;
+        button.click().await?;
+        wait_for_status(&self.session, &before, what, finished).await
     }
 
     /// Presses Commit and returns the commit window it opens.
@@ -211,6 +244,17 @@ impl HistoryWindowDriver {
         commit_window.wait_until_shown().await?;
         Ok(commit_window)
     }
+}
+
+/// The message of the history window's status bar.
+pub(super) async fn status_message(session: &Arc<Session>) -> Result<String> {
+    Ok(session
+        .locate(WINDOW)
+        .locate("//Status//Label")
+        .first()
+        .name()
+        .await?
+        .unwrap_or_default())
 }
 
 /// Clicks the row `xpath` matches and waits until it holds the selection
