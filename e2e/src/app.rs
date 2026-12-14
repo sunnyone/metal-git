@@ -8,7 +8,7 @@ use waydriver_capture_mutter::MutterCapture;
 use waydriver_compositor_mutter::MutterCompositor;
 use waydriver_input_mutter::MutterInput;
 
-use crate::driver::HistoryWindowDriver;
+use crate::driver::{DialogDriver, HistoryWindowDriver};
 use crate::error::{DriverError, Result};
 use crate::fixture::Fixture;
 
@@ -107,6 +107,11 @@ impl MetalGitApp {
 
     pub fn history_window(&self) -> HistoryWindowDriver {
         HistoryWindowDriver::new(self.session.clone())
+    }
+
+    /// The dialog the app has open, such as an error a driver left open.
+    pub fn dialog(&self) -> DialogDriver {
+        DialogDriver::new(self.session.clone())
     }
 
     /// The waydriver session, for what the window drivers do not cover yet.

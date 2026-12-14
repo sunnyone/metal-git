@@ -10,7 +10,7 @@ mod fixture;
 mod git_cli;
 
 pub use app::MetalGitApp;
-pub use driver::{CommitWindowDriver, FileArea, HistoryWindowDriver, PushDialogDriver};
-pub use error::{DriverError, Result};
+pub use driver::{CommitWindowDriver, DialogDriver, FileArea, HistoryWindowDriver, PushDialogDriver};
+pub use error::{Dialog, DriverError, Result};
 pub use fixture::Fixture;
 pub use git_cli::GitCli;

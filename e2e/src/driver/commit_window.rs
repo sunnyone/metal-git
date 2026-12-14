@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use waydriver::{Locator, PointerButton, Session};
 
-use super::{ensure_no_alert, wait_for_outcome, xpath_literal};
+use super::{ensure_no_dialog, wait_for_outcome, xpath_literal};
 use crate::error::Result;
 
 const WINDOW: &str = "//Application[@name='Commit Window']";
@@ -87,7 +87,7 @@ impl CommitWindowDriver {
 
     /// Selects the files in the working directory list and presses Stage.
     pub async fn stage(&self, paths: &[&str]) -> Result<()> {
-        ensure_no_alert(&self.session).await?;
+        ensure_no_dialog(&self.session).await?;
         self.select(FileArea::WorkingDirectory, paths).await?;
         self.window().locate("//Button[@name='Stage']").click().await?;
         self.wait_for_files(FileArea::StagingArea, paths, true, "the files to be staged")
@@ -96,7 +96,7 @@ impl CommitWindowDriver {
 
     /// Selects the files in the staging area list and presses Unstage.
     pub async fn unstage(&self, paths: &[&str]) -> Result<()> {
-        ensure_no_alert(&self.session).await?;
+        ensure_no_dialog(&self.session).await?;
         self.select(FileArea::StagingArea, paths).await?;
         self.window().locate("//Button[@name='Unstage']").click().await?;
         self.wait_for_files(FileArea::StagingArea, paths, false, "the files to be unstaged")
@@ -105,7 +105,7 @@ impl CommitWindowDriver {
 
     /// Selects the files in the working directory list and presses Revert.
     pub async fn revert(&self, paths: &[&str]) -> Result<()> {
-        ensure_no_alert(&self.session).await?;
+        ensure_no_dialog(&self.session).await?;
         self.select(FileArea::WorkingDirectory, paths).await?;
         self.window().locate("//Button[@name='Revert']").click().await?;
         self.wait_for_files(FileArea::WorkingDirectory, paths, false, "the files to be reverted")
@@ -114,7 +114,7 @@ impl CommitWindowDriver {
 
     /// Double-clicks a file in a list, which stages or unstages it.
     pub async fn double_click(&self, area: FileArea, path: &str) -> Result<()> {
-        ensure_no_alert(&self.session).await?;
+        ensure_no_dialog(&self.session).await?;
         self.row(area, path).double_click().await?;
         let (other, what) = match area {
             FileArea::WorkingDirectory => (FileArea::StagingArea, "the file to be staged"),
@@ -132,7 +132,7 @@ impl CommitWindowDriver {
     }
 
     pub async fn set_amend(&self, amend: bool) -> Result<()> {
-        ensure_no_alert(&self.session).await?;
+        ensure_no_dialog(&self.session).await?;
         if self.is_amend().await? != amend {
             self.window().locate("//Checkbox[@name='amend']").click().await?;
         }
@@ -152,7 +152,7 @@ impl CommitWindowDriver {
 
     /// Types the message and presses Commit.
     pub async fn commit(&self, message: &str) -> Result<()> {
-        ensure_no_alert(&self.session).await?;
+        ensure_no_dialog(&self.session).await?;
         self.type_message(message).await?;
         self.window().locate("//Button[@name='Commit']").click().await?;
         self.wait_for_commit().await
@@ -160,7 +160,7 @@ impl CommitWindowDriver {
 
     /// Types the message and presses Ctrl+Enter in the message box.
     pub async fn commit_with_keyboard(&self, message: &str) -> Result<()> {
-        ensure_no_alert(&self.session).await?;
+        ensure_no_dialog(&self.session).await?;
         self.type_message(message).await?;
         self.session.press_chord("Ctrl+Return").await?;
         self.wait_for_commit().await
@@ -168,7 +168,7 @@ impl CommitWindowDriver {
 
     /// Presses Commit with whatever the message box holds.
     pub async fn press_commit(&self) -> Result<()> {
-        ensure_no_alert(&self.session).await?;
+        ensure_no_dialog(&self.session).await?;
         self.window().locate("//Button[@name='Commit']").click().await?;
         self.wait_for_commit().await
     }

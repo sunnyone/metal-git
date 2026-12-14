@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use waydriver::{Locator, PointerButton, Session};
 
-use super::{ensure_no_alert, wait_for_status, xpath_literal, CommitWindowDriver, PushDialogDriver};
+use super::{ensure_no_dialog, wait_for_status, xpath_literal, CommitWindowDriver, PushDialogDriver};
 use crate::error::{DriverError, Result};
 
 /// The main window's title ends with " - Metal Git"
@@ -116,7 +116,7 @@ impl HistoryWindowDriver {
     /// double click or Enter does. Returns the branch HEAD is on afterwards,
     /// as the status bar reports it.
     pub async fn check_out_in_branch_tree(&self, label: &str) -> Result<String> {
-        ensure_no_alert(&self.session).await?;
+        ensure_no_dialog(&self.session).await?;
         let before = self.status_message().await?;
         // Activating the row through AT-SPI does not reach the list view, so
         // select it and press Enter, as a keyboard user does
@@ -144,7 +144,7 @@ impl HistoryWindowDriver {
     /// the candidate at `position` (from 0). The menu is opened from the
     /// keyboard, with Shift+F10. Returns the branch HEAD is on afterwards.
     pub async fn switch_from_history_row(&self, subject: &str, position: usize) -> Result<String> {
-        ensure_no_alert(&self.session).await?;
+        ensure_no_dialog(&self.session).await?;
         let before = self.status_message().await?;
         self.open_switch_submenu(subject).await?;
         let candidates = self.candidates().all().await?;
@@ -212,7 +212,7 @@ impl HistoryWindowDriver {
 
     /// Presses Push and returns the push dialog it opens.
     pub async fn open_push_dialog(&self) -> Result<PushDialogDriver> {
-        ensure_no_alert(&self.session).await?;
+        ensure_no_dialog(&self.session).await?;
         let before = self.status_message().await?;
         self.window().locate("//Button[@name='Push']").click().await?;
         let dialog = PushDialogDriver::new(self.session.clone(), before);
@@ -226,7 +226,7 @@ impl HistoryWindowDriver {
         what: &str,
         finished: impl Fn(&str) -> bool,
     ) -> Result<String> {
-        ensure_no_alert(&self.session).await?;
+        ensure_no_dialog(&self.session).await?;
         let before = self.status_message().await?;
         let button = self
             .window()
@@ -238,7 +238,7 @@ impl HistoryWindowDriver {
 
     /// Presses Commit and returns the commit window it opens.
     pub async fn open_commit_window(&self) -> Result<CommitWindowDriver> {
-        ensure_no_alert(&self.session).await?;
+        ensure_no_dialog(&self.session).await?;
         self.window().locate(COMMIT_BUTTON).click().await?;
         let commit_window = CommitWindowDriver::new(self.session.clone());
         commit_window.wait_until_shown().await?;
