@@ -29,14 +29,16 @@ impl DialogDriver {
             .ok_or_else(|| DriverError::NotFound("an open dialog".to_string()))
     }
 
-    /// Presses the button with this name and waits until the dialog closes.
+    /// Presses the button with this name and waits until its dialog closes.
+    /// Another dialog may open in its place, such as an error after a
+    /// confirmation: read that one next.
     pub async fn press(&self, button: &str) -> Result<()> {
-        let first = format!("({})[1]", DIALOG);
+        let dialog = format!("{}[.//Button[@name={}]]", DIALOG, xpath_literal(button));
         self.session
-            .locate(&format!("{first}//Button[@name={}]", xpath_literal(button)))
+            .locate(&format!("({dialog})[1]//Button[@name={}]", xpath_literal(button)))
             .click()
             .await?;
-        self.session.locate(DIALOG).wait_for_count(0).await?;
+        self.session.locate(&dialog).wait_for_count(0).await?;
         Ok(())
     }
 }

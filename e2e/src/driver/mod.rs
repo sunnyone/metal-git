@@ -11,7 +11,7 @@ mod push_dialog;
 pub use commit_window::{CommitWindowDriver, FileArea};
 pub use dialog::DialogDriver;
 pub use history_window::HistoryWindowDriver;
-pub use push_dialog::PushDialogDriver;
+pub use push_dialog::{ForcePushConfirmation, PushDialogDriver};
 
 use std::future::Future;
 use std::sync::Arc;
