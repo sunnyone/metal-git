@@ -778,8 +778,9 @@ fn commit_diff_panel_should_take_the_diff_only_while_it_is_shown(app: &gtk::Appl
     notebook.set_current_page(Some(0));
     pump();
     app_settings::save_hide_whitespace(&app_settings::whitespace_path(), true).unwrap();
+    // The panel is mapped, and takes the diff again, as the tab is switched.
+    // Asked before the main loop runs, as the small diff may come during it
     notebook.set_current_page(Some(1));
-    pump();
     assert!(panel.test_diff_viewer().hides_whitespace());
     assert!(panel.test_diff_viewer().is_loading());
     wait_for_diff(panel.test_diff_viewer());
