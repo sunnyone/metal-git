@@ -102,9 +102,7 @@ fn create_tag_table() -> gtk::TextTagTable {
     }
     // Colors of tokens, which set only the foreground so that the line
     // backgrounds and the emphasis show through
-    for token in Token::ALL {
-        table.add(&token_tag(token));
-    }
+    add_token_tags(&table);
     // Badges of the status of a file, drawn over the line backgrounds
     for status in FileStatus::ALL {
         table.add(&status_tag(status));
@@ -112,7 +110,14 @@ fn create_tag_table() -> gtk::TextTagTable {
     table
 }
 
-fn token_tag_name(token: Token) -> &'static str {
+/// Adds the tags that color the kinds of tokens, named by `token_tag_name`.
+pub fn add_token_tags(table: &gtk::TextTagTable) {
+    for token in Token::ALL {
+        table.add(&token_tag(token));
+    }
+}
+
+pub fn token_tag_name(token: Token) -> &'static str {
     match token {
         Token::Comment => "token-comment",
         Token::String => "token-string",

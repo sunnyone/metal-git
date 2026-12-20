@@ -6,6 +6,7 @@ use crate::branch_menu::BranchMenu;
 use crate::branch_tree::{self, BranchTreeKind, BranchTreeNode};
 use crate::cherry_pick_operation::CherryPickOperation;
 use crate::commit_diff_panel::CommitDiffPanel;
+use crate::commit_file_tree_panel::CommitFileTreePanel;
 use crate::fetch_operation::FetchOperation;
 use crate::gtk_utils;
 use crate::history_state::HistoryState;
@@ -299,6 +300,9 @@ impl HistoryWindow {
         let commit_diff_panel =
             CommitDiffPanel::new(Rc::clone(&repository_manager), Rc::clone(&history_state));
         commit_notebook.append_page(&commit_diff_panel, Some(&gtk::Label::new(Some("Diff"))));
+        let commit_file_tree_panel =
+            CommitFileTreePanel::new(Rc::clone(&repository_manager), Rc::clone(&history_state));
+        commit_notebook.append_page(&commit_file_tree_panel, Some(&gtk::Label::new(Some("Files"))));
 
         let status_bar = StatusBar::new();
         root.append(&status_bar.widget());

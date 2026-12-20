@@ -14,6 +14,7 @@ use syntect::highlighting::{
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 
 use super::model::{DiffHunk, DiffLine, FileDiff, LineKind};
+use crate::background_task::CancelToken;
 
 /// Lines longer than this are left plain, along with the rest of their file,
 /// as they are mostly generated, such as minified code, and slow to parse.
@@ -133,6 +134,22 @@ fn grammars() -> &'static Grammars {
 /// such as `Makefile`, or else from its first line, such as `#!/bin/sh`.
 fn syntax_of<'a>(syntaxes: &'a SyntaxSet, file: &FileDiff) -> Option<&'a SyntaxReference> {
     let path = file.new_path.as_deref().or(file.old_path.as_deref())?;
+    let first_line = file.hunks.first().and_then(|hunk| hunk.lines.first()).filter(|line| {
+        match line.kind {
+            LineKind::Removed => line.old_lineno == Some(1),
+            _ => line.new_lineno == Some(1),
+        }
+    });
+    syntax_for(syntaxes, path, first_line.map(|line| line.content.as_str()))
+}
+
+/// The grammar of the file at `path`, found from its extension or its name,
+/// or else from `first_line`, its first line if it is known.
+fn syntax_for<'a>(
+    syntaxes: &'a SyntaxSet,
+    path: &str,
+    first_line: Option<&str>,
+) -> Option<&'a SyntaxReference> {
     let path = Path::new(path);
     let by_name = |name: Option<&std::ffi::OsStr>| {
         name.and_then(|n| n.to_str())
@@ -142,17 +159,41 @@ fn syntax_of<'a>(syntaxes: &'a SyntaxSet, file: &FileDiff) -> Option<&'a SyntaxR
     if found.is_some() {
         return found;
     }
-    let first = file.hunks.first()?;
-    let line = first.lines.first()?;
-    let is_first_line = match line.kind {
-        LineKind::Removed => line.old_lineno == Some(1),
-        _ => line.new_lineno == Some(1),
-    };
-    let found = is_first_line
-        .then(|| syntaxes.find_syntax_by_first_line(&line.content))
-        .flatten()?;
+    let found = syntaxes.find_syntax_by_first_line(first_line?)?;
     // Plain text has no tokens to color
     (found.name != "Plain Text").then_some(found)
+}
+
+/// The tokens of a line, as byte ranges of its content.
+pub type LineTokens = Vec<(Range<usize>, Token)>;
+
+/// The tokens of each line of a whole file, the text of the file at `path`,
+/// as byte ranges of its lines, which `text` splits at `\n`. A file of no
+/// known language or with very long lines has none. Gives `None` once the
+/// token is cancelled, which it checks between lines, as this is costly for
+/// a large file and runs on another thread.
+pub fn highlight_text(
+    path: &str,
+    text: &str,
+    cancel: &CancelToken,
+) -> Option<Vec<LineTokens>> {
+    if text.split('\n').any(|line| line.len() > MAX_HIGHLIGHT_LINE_BYTES) {
+        return Some(Vec::new());
+    }
+    let grammars = grammars();
+    let Some(syntax) = syntax_for(&grammars.syntaxes, path, text.lines().next()) else {
+        return Some(Vec::new());
+    };
+    let highlighter = Highlighter::new(&grammars.theme);
+    let mut side = Side::new(grammars, &highlighter, syntax);
+    let mut lines = Vec::new();
+    for line in text.split('\n') {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        lines.push(side.tokens(line));
+    }
+    Some(lines)
 }
 
 /// Parses one version of the lines of a hunk, line by line, and tells the

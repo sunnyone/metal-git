@@ -211,3 +211,51 @@ pub fn tokens_found_before_revealing_lines_do_not_fit_after() {
 	assert!(!file.set_tokens(copy.tokens()));
 	assert!(!file.highlighted);
 }
+
+/// The text of each token of each line of a whole file with its kind.
+fn text_tokens(path: &str, text: &str) -> Vec<Vec<(String, Token)>> {
+	let cancel = metal_git::background_task::CancelToken::default();
+	let lines = diff::highlight_text(path, text, &cancel).unwrap();
+	text.split('\n')
+		.zip(lines)
+		.map(|(line, tokens)| {
+			tokens
+				.into_iter()
+				.map(|(range, token)| (line[range].to_string(), token))
+				.collect()
+		})
+		.collect()
+}
+
+#[test]
+pub fn a_whole_file_has_the_tokens_of_each_line() {
+	let lines = text_tokens("src/a.rs", "/* a\n note */\nfn main() {}\n");
+	// A comment over two lines carries on into the second
+	assert_eq!(vec![("/* a".to_string(), Token::Comment)], lines[0]);
+	assert_eq!(vec![(" note */".to_string(), Token::Comment)], lines[1]);
+	assert!(lines[2].contains(&("fn".to_string(), Token::Keyword)));
+	// The empty line after the last line break
+	assert_eq!(4, lines.len());
+	assert!(lines[3].is_empty());
+}
+
+#[test]
+pub fn a_whole_file_is_highlighted_by_its_first_line_without_a_known_name() {
+	let lines = text_tokens("scripts/run", "#!/bin/sh\necho \"hi\"\n");
+	assert!(lines[1].contains(&("\"hi\"".to_string(), Token::String)), "{:?}", lines);
+}
+
+#[test]
+pub fn a_whole_file_of_no_known_language_or_with_long_lines_is_plain() {
+	let cancel = metal_git::background_task::CancelToken::default();
+	assert_eq!(Some(Vec::new()), diff::highlight_text("notes.unknown-ext", "fn main() {}\n", &cancel));
+	let long = format!("fn a() {{}}\nlet s = \"{}\";\n", "x".repeat(diff::MAX_HIGHLIGHT_LINE_BYTES));
+	assert_eq!(Some(Vec::new()), diff::highlight_text("a.rs", &long, &cancel));
+}
+
+#[test]
+pub fn a_whole_file_is_not_highlighted_once_cancelled() {
+	let cancel = metal_git::background_task::CancelToken::default();
+	cancel.cancel();
+	assert_eq!(None, diff::highlight_text("a.rs", "fn main() {}\n", &cancel));
+}

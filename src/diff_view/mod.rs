@@ -22,6 +22,7 @@ use crate::diff::{
 use loading::{wait_up_to, Ensure, PendingDiff, Waited, SLOW_DELAY};
 use split::SplitView;
 use text::RevealFileGap;
+pub use text::{add_token_tags, token_tag_name};
 use unified::UnifiedView;
 
 const LAYOUTS: [DiffLayout; 2] = [DiffLayout::Unified, DiffLayout::Split];
