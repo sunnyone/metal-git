@@ -43,6 +43,55 @@ fn short_id(oid: Oid) -> String {
     oid.to_string().chars().take(7).collect()
 }
 
+/// Files larger than this are not shown, as a text view slows down with them.
+pub const MAX_CONTENT_BYTES: usize = 1024 * 1024;
+
+/// What the content view shows for an entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileContent {
+    /// The text of a file, or the target of a link. Bytes that are not
+    /// UTF-8 are shown as replacement characters.
+    Text(String),
+    Binary { size: usize },
+    TooLarge { size: usize },
+    /// The commit of the submodule, whose files are in another repository
+    Submodule(Oid),
+}
+
+impl FileContent {
+    /// The text the content view shows.
+    pub fn display_text(&self) -> String {
+        match self {
+            FileContent::Text(text) => text.clone(),
+            FileContent::Binary { size } => format!("Binary file ({size} bytes)"),
+            FileContent::TooLarge { size } => format!(
+                "The file is too large to show ({size} bytes; up to {MAX_CONTENT_BYTES} bytes are shown)"
+            ),
+            FileContent::Submodule(oid) => format!("Submodule at commit {oid}"),
+        }
+    }
+}
+
+/// The content of a file, a link or a submodule. A folder has none.
+pub fn read_content(repo: &Repository, entry: &CommitTreeEntry) -> Result<Option<FileContent>, Error> {
+    let content = match entry.kind {
+        CommitTreeKind::Folder => return Ok(None),
+        CommitTreeKind::Submodule => FileContent::Submodule(entry.oid),
+        CommitTreeKind::File | CommitTreeKind::Symlink => {
+            let blob = repo.find_blob(entry.oid)?;
+            let size = blob.size();
+            if size > MAX_CONTENT_BYTES {
+                FileContent::TooLarge { size }
+            } else if blob.is_binary() {
+                FileContent::Binary { size }
+            } else {
+                FileContent::Text(String::from_utf8_lossy(blob.content()).into_owned())
+            }
+        }
+    };
+    Ok(Some(content))
+}
+
 /// The tree of a commit.
 pub fn commit_tree_oid(repo: &Repository, commit: Oid) -> Result<Oid, Error> {
     Ok(repo.find_commit(commit)?.tree_id())
@@ -139,6 +188,50 @@ mod tests {
             ],
             kinds
         );
+    }
+
+    #[test]
+    fn should_read_the_content_of_each_kind_of_entry() {
+        let temp_dir = TempDir::with_prefix("commit-tree-content").unwrap();
+        let repo = Repository::init(temp_dir.path()).unwrap();
+        let commit = commit_with_folders(&repo);
+        let top = list_tree(&repo, commit_tree_oid(&repo, commit).unwrap(), "").unwrap();
+        let content = |label: &str| {
+            let entry = top.iter().find(|entry| entry.label() == label).unwrap();
+            read_content(&repo, entry).unwrap()
+        };
+
+        assert_eq!(None, content("src/"));
+        assert_eq!(Some(FileContent::Text("readme".to_string())), content("README"));
+        // A link shows its target
+        assert_eq!(Some(FileContent::Text("README".to_string())), content("link"));
+        assert_eq!(
+            Some(FileContent::Submodule(Oid::from_str("1234567890123456789012345678901234567890").unwrap())),
+            content("vendor @ 1234567")
+        );
+    }
+
+    #[test]
+    fn should_not_show_binary_or_large_files_as_text() {
+        let temp_dir = TempDir::with_prefix("commit-tree-binary").unwrap();
+        let repo = Repository::init(temp_dir.path()).unwrap();
+        let entry = |kind, content: &[u8]| CommitTreeEntry {
+            name: "f".to_string(),
+            path: "f".to_string(),
+            kind,
+            oid: repo.blob(content).unwrap(),
+        };
+
+        let binary = entry(CommitTreeKind::File, b"\x00\x01\x02png");
+        assert_eq!(Some(FileContent::Binary { size: 6 }), read_content(&repo, &binary).unwrap());
+        let large = entry(CommitTreeKind::File, &vec![b'a'; MAX_CONTENT_BYTES + 1]);
+        assert_eq!(
+            Some(FileContent::TooLarge { size: MAX_CONTENT_BYTES + 1 }),
+            read_content(&repo, &large).unwrap()
+        );
+        // Bytes that are not UTF-8 do not stop the rest from being shown
+        let latin1 = entry(CommitTreeKind::File, b"caf\xe9\n");
+        assert_eq!(Some(FileContent::Text("caf\u{fffd}\n".to_string())), read_content(&repo, &latin1).unwrap());
     }
 
     #[test]

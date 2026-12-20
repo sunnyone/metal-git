@@ -11,6 +11,9 @@ use crate::gtk_utils;
 use crate::history_state::HistoryState;
 use crate::repository_manager::RepositoryManager;
 
+/// The width of the tree when the tab is first shown
+const TREE_WIDTH: i32 = 260;
+
 mod imp {
     use super::*;
     use std::cell::{Cell, OnceCell};
@@ -26,6 +29,10 @@ mod imp {
         pub repository_manager: OnceCell<Rc<RepositoryManager>>,
         /// The commit whose files are shown, if any
         pub shown_commit: Cell<Option<git2::Oid>>,
+        /// The content of the file selected in the tree
+        pub content_view: gtk::TextView,
+        /// The entry whose content is shown, if any
+        pub shown_content: Cell<Option<git2::Oid>>,
     }
 
     #[glib::object_subclass]
@@ -88,17 +95,45 @@ impl CommitFileTreePanel {
         selection.set_autoselect(false);
         selection.set_can_unselect(true);
         let list_view = gtk::ListView::new(Some(selection.clone()), Some(row_factory()));
-        let scrolled = gtk::ScrolledWindow::builder()
+        let tree_scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Automatic)
             .vscrollbar_policy(gtk::PolicyType::Automatic)
-            .hexpand(true)
-            .vexpand(true)
             .child(&list_view)
             .build();
-        panel.append(&scrolled);
+        let content_view = &imp.content_view;
+        content_view.set_editable(false);
+        content_view.set_cursor_visible(false);
+        content_view.set_monospace(true);
+        content_view.set_left_margin(6);
+        content_view.set_top_margin(4);
+        gtk_utils::set_accessible_label(content_view, "File content");
+        let content_scrolled = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Automatic)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .child(content_view)
+            .build();
+        // The tree on the left and the content of the file chosen in it on
+        // the right, as the files and the diff on the "Diff" tab
+        let paned = gtk::Paned::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .hexpand(true)
+            .vexpand(true)
+            .start_child(&tree_scrolled)
+            .end_child(&content_scrolled)
+            .resize_start_child(false)
+            .shrink_start_child(false)
+            .position(TREE_WIDTH)
+            .build();
+        panel.append(&paned);
 
         let _ = imp.store.set(store);
         let _ = imp.model.set(model.clone());
+        let weak = panel.downgrade();
+        selection.connect_selected_item_notify(move |_| {
+            if let Some(panel) = weak.upgrade() {
+                panel.show_selected_content();
+            }
+        });
         let _ = imp.selection.set(selection);
         let _ = imp.list_view.set(list_view.clone());
         let _ = imp.history_state.set(history_state);
@@ -219,6 +254,54 @@ impl CommitFileTreePanel {
             position += 1;
         }
         self.selection().set_selected(selected);
+    }
+
+    /// Shows the content of the entry selected in the tree, or nothing for a
+    /// folder or when no row is selected. A file is read again only when
+    /// another one is chosen.
+    fn show_selected_content(&self) {
+        let entry = self
+            .selection()
+            .selected_item()
+            .and_downcast::<gtk::TreeListRow>()
+            .and_then(|row| tree_entry(&row));
+        let oid = entry
+            .as_ref()
+            .filter(|entry| entry.kind != CommitTreeKind::Folder)
+            .map(|entry| entry.oid);
+        if self.imp().shown_content.replace(oid) == oid && oid.is_some() {
+            return;
+        }
+        let text = match entry {
+            Some(entry) => {
+                let content = self
+                    .repository_manager()
+                    .open()
+                    .and_then(|repo| commit_tree::read_content(&repo, &entry));
+                match content {
+                    Ok(content) => content.map(|content| content.display_text()).unwrap_or_default(),
+                    Err(err) => {
+                        self.imp().shown_content.set(None);
+                        format!("Cannot read {}: {}", entry.path, err.message())
+                    }
+                }
+            }
+            None => String::new(),
+        };
+        let view = &self.imp().content_view;
+        view.buffer().set_text(&text);
+        // Each file is shown from its top
+        view.buffer().place_cursor(&view.buffer().start_iter());
+        if let Some(adjustment) = view.vadjustment() {
+            adjustment.set_value(0.0);
+        }
+    }
+
+    /// The text of the content view.
+    #[cfg(test)]
+    pub fn content_text(&self) -> String {
+        let buffer = self.imp().content_view.buffer();
+        buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
     }
 
     /// The commit whose files are shown.

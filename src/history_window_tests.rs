@@ -260,6 +260,7 @@ fn history_window_scenarios() {
     commit_diff_panel_should_take_the_diff_only_while_it_is_shown(&app);
     file_tree_panel_should_show_the_files_of_the_chosen_commit(&app);
     file_tree_panel_should_read_the_files_only_while_it_is_shown(&app);
+    file_tree_panel_should_show_the_content_of_the_chosen_file(&app);
     history_window_should_have_a_files_tab(&app);
     diff_viewer_should_show_only_the_diff_asked_for_last(&app);
     dropping_the_diff_viewer_should_stop_the_diff_on_its_way(&app);
@@ -890,6 +891,51 @@ fn file_tree_panel_should_read_the_files_only_while_it_is_shown(app: &gtk::Appli
     // While it is shown, choosing another commit shows it at once
     history_state.select_commit(Some(first));
     assert_eq!(vec!["a.rs"], panel.row_labels());
+
+    window.close();
+}
+
+fn file_tree_panel_should_show_the_content_of_the_chosen_file(app: &gtk::Application) {
+    let temp_dir = TempDir::with_prefix("commit-file-tree-content").unwrap();
+    let repo = Repository::init(temp_dir.path()).unwrap();
+    let first = commit_paths(&repo, &["README", "src/main.rs"]);
+    let second = commit_files(&repo, &[("README", "changed\n"), ("b.rs", "fn b() {}\n")]);
+    let repository_manager = RepositoryManager::new();
+    repository_manager.set_work_dir_path(temp_dir.path().to_str().unwrap());
+
+    let history_state = HistoryState::new();
+    let panel = CommitFileTreePanel::new(repository_manager, history_state.clone());
+    let window = gtk::Window::builder().application(app).build();
+    window.set_child(Some(&panel));
+    window.present();
+    while gtk::glib::MainContext::default().iteration(false) {}
+    history_state.select_commit(Some(first));
+    assert_eq!("", panel.content_text());
+
+    // A file chosen in the tree is shown beside it
+    panel.set_folder_expanded("src", true);
+    panel.select_path("src/main.rs");
+    assert_eq!("src/main.rs", panel.content_text());
+    panel.select_path("README");
+    assert_eq!("README", panel.content_text());
+
+    // A folder has no content
+    panel.select_path("src");
+    assert_eq!("", panel.content_text());
+
+    // The file stays chosen in another commit, which shows its content there
+    panel.select_path("README");
+    history_state.select_commit(Some(second));
+    assert_eq!(Some("README".to_string()), panel.selected_path());
+    assert_eq!("changed\n", panel.content_text());
+
+    // A file that is not in the other commit leaves nothing shown
+    history_state.select_commit(Some(first));
+    panel.set_folder_expanded("src", true);
+    panel.select_path("src/main.rs");
+    history_state.select_commit(Some(second));
+    assert_eq!(None, panel.selected_path());
+    assert_eq!("", panel.content_text());
 
     window.close();
 }
