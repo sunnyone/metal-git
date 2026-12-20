@@ -285,11 +285,15 @@ fn should_switch_from_the_right_clicked_history_row_and_refresh_the_window(app: 
     assert!(root_popover.is_visible());
     assert_eq!(0, submenu(&empty_menu).n_items());
     assert!(!model_button(&root_popover, "Switch branch").is_sensitive());
+    // The items stay the same: Cherry-pick follows the commit on its own
+    assert!(model_button(&root_popover, "Cherry-pick").is_sensitive());
 
     let tip_row = row_for_commit(&history_window, test_repo.tip);
     let (tip_content, tip_popover) = open_context_menu(&history_window, &tip_row);
     let tip_menu = root_menu(&tip_popover);
     menu_label(&tip_popover, "origin/group_feature");
+    // HEAD is on the tip, so there is nothing to cherry-pick
+    assert!(!model_button(&tip_popover, "Cherry-pick").is_sensitive());
     let collision_action = action_for_label(&tip_menu, "origin/master");
     tip_content
         .activate_action(&collision_action, None)
@@ -322,6 +326,7 @@ fn should_switch_from_the_right_clicked_history_row_and_refresh_the_window(app: 
     ));
     let (_content, busy_popover) = open_context_menu(&history_window, &previous_row);
     assert!(!model_button(&busy_popover, "Switch branch").is_sensitive());
+    assert!(!model_button(&busy_popover, "Cherry-pick").is_sensitive());
     busy_popover.popdown();
     history_window.task_runner.cancel();
     wait_for_task(&history_window);
