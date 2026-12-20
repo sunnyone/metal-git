@@ -258,6 +258,9 @@ fn history_window_scenarios() {
     commit_diff_panel_should_list_the_files_of_the_diff_shown(&app);
     commit_diff_panel_should_be_kept_by_the_widget_tree(&app);
     commit_diff_panel_should_take_the_diff_only_while_it_is_shown(&app);
+    file_tree_panel_should_show_the_files_of_the_chosen_commit(&app);
+    file_tree_panel_should_read_the_files_only_while_it_is_shown(&app);
+    history_window_should_have_a_files_tab(&app);
     diff_viewer_should_show_only_the_diff_asked_for_last(&app);
     dropping_the_diff_viewer_should_stop_the_diff_on_its_way(&app);
     diff_viewer_should_look_loading_only_meanwhile(&app);
@@ -787,6 +790,135 @@ fn commit_diff_panel_should_take_the_diff_only_while_it_is_shown(app: &gtk::Appl
     assert!(summary.starts_with("No diff to show"), "{}", summary);
 
     window.close();
+}
+
+/// Commits the files at `paths`, which may be in folders, as the whole tree.
+fn commit_paths(repo: &Repository, paths: &[&str]) -> git2::Oid {
+    let empty = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
+    let mut update = git2::build::TreeUpdateBuilder::new();
+    for path in paths {
+        let blob = repo.blob(path.as_bytes()).unwrap();
+        update.upsert(*path, blob, git2::FileMode::Blob);
+    }
+    let tree = repo.find_tree(update.create_updated(repo, &empty).unwrap()).unwrap();
+    let signature = Signature::now("test", "test@example.com").unwrap();
+    let parent = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
+    let parents: Vec<&Commit<'_>> = parent.iter().collect();
+    repo.commit(Some("HEAD"), &signature, &signature, "commit", &tree, &parents)
+        .unwrap()
+}
+
+fn file_tree_panel_should_show_the_files_of_the_chosen_commit(app: &gtk::Application) {
+    let temp_dir = TempDir::with_prefix("commit-file-tree").unwrap();
+    let repo = Repository::init(temp_dir.path()).unwrap();
+    let first = commit_paths(&repo, &["README", "src/main.rs", "src/ui/view.rs"]);
+    let second = commit_paths(&repo, &["README", "docs/guide.md", "src/main.rs", "src/ui/list.rs", "src/ui/view.rs"]);
+    let third = commit_paths(&repo, &["README", "lib/main.rs"]);
+    let repository_manager = RepositoryManager::new();
+    repository_manager.set_work_dir_path(temp_dir.path().to_str().unwrap());
+
+    let history_state = HistoryState::new();
+    let panel = CommitFileTreePanel::new(repository_manager, history_state.clone());
+    let window = gtk::Window::builder().application(app).build();
+    window.set_child(Some(&panel));
+    window.present();
+    let pump = || while gtk::glib::MainContext::default().iteration(false) {};
+    pump();
+    assert!(panel.row_labels().is_empty());
+
+    // The top of the tree, the folders first, each closed
+    history_state.select_commit(Some(first));
+    assert_eq!(vec!["src/", "README"], panel.row_labels());
+
+    // A folder opened shows its entries below it
+    panel.set_folder_expanded("src", true);
+    panel.set_folder_expanded("src/ui", true);
+    assert_eq!(vec!["src/", "  ui/", "    view.rs", "  main.rs", "README"], panel.row_labels());
+
+    // Another commit keeps the folders open and the row selected
+    panel.select_path("src/main.rs");
+    history_state.select_commit(Some(second));
+    assert_eq!(
+        vec!["docs/", "src/", "  ui/", "    list.rs", "    view.rs", "  main.rs", "README"],
+        panel.row_labels()
+    );
+    assert_eq!(Some("src/main.rs".to_string()), panel.selected_path());
+
+    // ...as far as they are still in it
+    history_state.select_commit(Some(third));
+    assert_eq!(vec!["lib/", "README"], panel.row_labels());
+    assert_eq!(None, panel.selected_path());
+
+    // A history with no commit shows no files
+    history_state.select_commit(None);
+    assert!(panel.row_labels().is_empty());
+
+    window.close();
+}
+
+fn file_tree_panel_should_read_the_files_only_while_it_is_shown(app: &gtk::Application) {
+    let temp_dir = TempDir::with_prefix("commit-file-tree-lazy").unwrap();
+    let repo = Repository::init(temp_dir.path()).unwrap();
+    let first = commit_paths(&repo, &["a.rs"]);
+    let second = commit_paths(&repo, &["a.rs", "b.rs"]);
+    let repository_manager = RepositoryManager::new();
+    repository_manager.set_work_dir_path(temp_dir.path().to_str().unwrap());
+
+    let history_state = HistoryState::new();
+    let panel = CommitFileTreePanel::new(repository_manager, history_state.clone());
+    let notebook = gtk::Notebook::new();
+    notebook.append_page(&gtk::Label::new(Some("commit")), None::<&gtk::Widget>);
+    notebook.append_page(&panel, None::<&gtk::Widget>);
+    let window = gtk::Window::builder().application(app).build();
+    window.set_child(Some(&notebook));
+    window.present();
+    let pump = || while gtk::glib::MainContext::default().iteration(false) {};
+    pump();
+
+    // On another tab, choosing a commit reads nothing
+    history_state.select_commit(Some(first));
+    assert_eq!(None, panel.shown_commit());
+    assert!(panel.row_labels().is_empty());
+
+    // Showing the tab reads the files of the commit chosen by then
+    history_state.select_commit(Some(second));
+    notebook.set_current_page(Some(1));
+    pump();
+    assert_eq!(Some(second), panel.shown_commit());
+    assert_eq!(vec!["a.rs", "b.rs"], panel.row_labels());
+
+    // While it is shown, choosing another commit shows it at once
+    history_state.select_commit(Some(first));
+    assert_eq!(vec!["a.rs"], panel.row_labels());
+
+    window.close();
+}
+
+fn history_window_should_have_a_files_tab(app: &gtk::Application) {
+    let test_repo = HistoryWindowTestRepo::new();
+    let history_window = open_history_window(app, &test_repo);
+    let notebook = history_window
+        .commit_textview
+        .ancestor(gtk::Notebook::static_type())
+        .and_downcast::<gtk::Notebook>()
+        .unwrap();
+    let tabs = (0..notebook.n_pages())
+        .map(|page| {
+            notebook
+                .tab_label_text(&notebook.nth_page(Some(page)).unwrap())
+                .unwrap()
+                .to_string()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(vec!["Commit", "Diff", "Files"], tabs);
+
+    // The tab shows the files of the commit chosen, the tip when it opens
+    notebook.set_current_page(Some(2));
+    while gtk::glib::MainContext::default().iteration(false) {}
+    let panel = notebook.nth_page(Some(2)).and_downcast::<CommitFileTreePanel>().unwrap();
+    assert_eq!(Some(test_repo.tip), panel.shown_commit());
+
+    history_window.window.close();
 }
 
 fn diff_viewer_should_show_only_the_diff_asked_for_last(app: &gtk::Application) {
