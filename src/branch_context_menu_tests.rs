@@ -101,7 +101,40 @@ fn candidate(name: &str, kind: BranchKind, is_current: bool) -> BranchCandidate 
 }
 
 fn action_group(candidates: Vec<BranchCandidate>) -> gio::SimpleActionGroup {
-    create_action_group(candidates, Rc::new(|_| {}))
+    create_action_group(&candidates, Rc::new(|_| {}))
+}
+
+fn create_menu_model(candidates: &[BranchCandidate]) -> gio::Menu {
+    let model = RowMenuModel::new();
+    model.set_candidates(candidates);
+    model.root
+}
+
+fn create_menu_for_commit(
+    commit_id: Oid,
+    repository_manager: &RepositoryManager,
+    is_busy: bool,
+    on_switch: Rc<dyn Fn(BranchCandidate)>,
+) -> Result<(gio::Menu, gio::SimpleActionGroup), Error> {
+    let model = RowMenuModel::new();
+    let group = prepare_menu_for_commit(
+        &model,
+        commit_id,
+        repository_manager,
+        is_busy,
+        on_switch,
+        Rc::new(|_| {}),
+    )?;
+    Ok((model.root, group))
+}
+
+fn item_action(menu: &gio::Menu, index: i32) -> Option<String> {
+    menu.item_attribute_value(index, ACTION_ATTRIBUTE, None)
+        .and_then(|value| value.get::<String>())
+}
+
+fn switch_branch_action(group: &gio::SimpleActionGroup) -> gio::Action {
+    group.lookup_action(SWITCH_BRANCH_ACTION).unwrap()
 }
 
 fn submenu(menu: &gio::Menu) -> gio::MenuModel {
@@ -126,17 +159,65 @@ fn action_for_label(menu: &gio::Menu, group: &gio::SimpleActionGroup, label: &st
 }
 
 #[test]
-fn should_use_a_disabled_action_for_the_empty_switch_branch_item() {
+fn should_keep_the_switch_branch_submenu_and_disable_it_without_candidates() {
     let menu = create_menu_model(&[]);
     let group = action_group(Vec::new());
 
-    assert!(menu.item_link(0, SUBMENU_LINK_NAME).is_none());
+    assert_eq!(2, menu.n_items());
+    assert_eq!(0, submenu(&menu).n_items());
     assert_eq!(
-        Some(format!("{ACTION_GROUP_NAME}.{NO_CANDIDATES_ACTION}")),
-        menu.item_attribute_value(0, "action", None)
-            .and_then(|value| value.get::<String>())
+        Some(format!("{ACTION_GROUP_NAME}.{SWITCH_BRANCH_ACTION}")),
+        item_action(&menu, 0)
     );
-    assert!(!group.lookup_action(NO_CANDIDATES_ACTION).unwrap().is_enabled());
+    assert!(!switch_branch_action(&group).is_enabled());
+}
+
+#[test]
+fn should_enable_the_switch_branch_submenu_with_candidates() {
+    let candidates = vec![candidate("master", BranchKind::Local, true)];
+    let menu = create_menu_model(&candidates);
+    let group = action_group(candidates);
+
+    assert_eq!(
+        Some(format!("{ACTION_GROUP_NAME}.{SWITCH_BRANCH_ACTION}")),
+        item_action(&menu, 0)
+    );
+    // Enabled even when the only branch is the current one, which is then
+    // disabled in the submenu
+    assert!(switch_branch_action(&group).is_enabled());
+}
+
+#[test]
+fn should_keep_the_same_items_for_every_commit() {
+    let test_repo = MenuTestRepo::new();
+    test_repo.create_local_branch("feature", test_repo.tip);
+    let model = RowMenuModel::new();
+
+    let tip_group = prepare_menu_for_commit(
+        &model,
+        test_repo.tip,
+        &test_repo.repository_manager,
+        false,
+        Rc::new(|_| {}),
+        Rc::new(|_| {}),
+    )
+    .unwrap();
+    assert_eq!(2, model.root.n_items());
+    assert_eq!(2, model.switch_branch.n_items());
+    assert!(switch_branch_action(&tip_group).is_enabled());
+
+    let parent_group = prepare_menu_for_commit(
+        &model,
+        test_repo.parent,
+        &test_repo.repository_manager,
+        false,
+        Rc::new(|_| {}),
+        Rc::new(|_| {}),
+    )
+    .unwrap();
+    assert_eq!(2, model.root.n_items());
+    assert_eq!(0, model.switch_branch.n_items());
+    assert!(!switch_branch_action(&parent_group).is_enabled());
 }
 
 #[test]
@@ -274,6 +355,97 @@ fn should_disable_the_switch_branch_item_while_another_task_is_running() {
     )
     .unwrap();
 
-    assert!(menu.item_link(0, SUBMENU_LINK_NAME).is_none());
-    assert!(!group.lookup_action(NO_CANDIDATES_ACTION).unwrap().is_enabled());
+    assert_eq!(0, submenu(&menu).n_items());
+    assert!(!switch_branch_action(&group).is_enabled());
+}
+
+fn cherry_pick_menu(
+    test_repo: &MenuTestRepo,
+    commit_id: Oid,
+    is_busy: bool,
+    picked: Rc<RefCell<Vec<Oid>>>,
+) -> (gio::Menu, gio::SimpleActionGroup) {
+    let model = RowMenuModel::new();
+    let group = prepare_menu_for_commit(
+        &model,
+        commit_id,
+        &test_repo.repository_manager,
+        is_busy,
+        Rc::new(|_| {}),
+        Rc::new(move |commit_id| picked.borrow_mut().push(commit_id)),
+    )
+    .unwrap();
+    (model.root, group)
+}
+
+fn cherry_pick_action(group: &gio::SimpleActionGroup) -> gio::Action {
+    group.lookup_action(CHERRY_PICK_ACTION).unwrap()
+}
+
+fn assert_cherry_pick_item(menu: &gio::Menu) {
+    assert_eq!(2, menu.n_items());
+    assert_eq!(
+        Some(CHERRY_PICK_LABEL.to_owned()),
+        menu.item_attribute_value(1, "label", None)
+            .and_then(|value| value.get::<String>())
+    );
+    assert_eq!(
+        Some(format!("{ACTION_GROUP_NAME}.{CHERRY_PICK_ACTION}")),
+        item_action(menu, 1)
+    );
+}
+
+#[test]
+fn should_report_the_right_clicked_commit_when_cherry_pick_is_activated() {
+    let test_repo = MenuTestRepo::new();
+    let picked = Rc::new(RefCell::new(Vec::new()));
+    let (menu, group) = cherry_pick_menu(&test_repo, test_repo.parent, false, Rc::clone(&picked));
+
+    assert_cherry_pick_item(&menu);
+    let action = cherry_pick_action(&group);
+    assert!(action.is_enabled());
+    action.activate(None);
+
+    assert_eq!(vec![test_repo.parent], *picked.borrow());
+    // Only the history window runs the cherry-pick
+    assert_eq!(
+        test_repo.tip,
+        test_repo.repository_manager.open().unwrap().head().unwrap().target().unwrap()
+    );
+}
+
+#[test]
+fn should_disable_cherry_pick_for_the_head_commit() {
+    let test_repo = MenuTestRepo::new();
+    let (menu, group) = cherry_pick_menu(&test_repo, test_repo.tip, false, Rc::default());
+
+    assert_cherry_pick_item(&menu);
+    assert!(!cherry_pick_action(&group).is_enabled());
+}
+
+#[test]
+fn should_disable_cherry_pick_for_a_merge_commit() {
+    let test_repo = MenuTestRepo::new();
+    let merge = {
+        let repo = test_repo.repository_manager.open().unwrap();
+        let signature = Signature::now("test", "test@example.com").unwrap();
+        let tip = repo.find_commit(test_repo.tip).unwrap();
+        let parent = repo.find_commit(test_repo.parent).unwrap();
+        let tree = tip.tree().unwrap();
+        repo.commit(None, &signature, &signature, "merge", &tree, &[&tip, &parent])
+            .unwrap()
+    };
+    let (menu, group) = cherry_pick_menu(&test_repo, merge, false, Rc::default());
+
+    assert_cherry_pick_item(&menu);
+    assert!(!cherry_pick_action(&group).is_enabled());
+}
+
+#[test]
+fn should_disable_cherry_pick_while_another_task_is_running() {
+    let test_repo = MenuTestRepo::new();
+    let (menu, group) = cherry_pick_menu(&test_repo, test_repo.parent, true, Rc::default());
+
+    assert_cherry_pick_item(&menu);
+    assert!(!cherry_pick_action(&group).is_enabled());
 }

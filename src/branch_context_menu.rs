@@ -1,4 +1,5 @@
 use crate::branch::{find_branch_candidates, BranchCandidate, BranchKind};
+use crate::cherry_pick_operation::can_cherry_pick;
 use crate::repository_manager::RepositoryManager;
 use git2::{Error, Oid};
 use gtk::gdk;
@@ -9,17 +10,27 @@ use std::rc::Rc;
 
 const SWITCH_BRANCH_LABEL: &str = "Switch branch";
 const ACTION_GROUP_NAME: &str = "branch";
-const SWITCH_ACTION_PREFIX: &str = "switch-";
-const NO_CANDIDATES_ACTION: &str = "no-candidates";
+const SWITCH_BRANCH_ACTION: &str = "switch-branch";
+const SWITCH_ACTION_PREFIX: &str = "switch-to-";
+const ACTION_ATTRIBUTE: &str = "action";
+const CHERRY_PICK_LABEL: &str = "Cherry-pick";
+const CHERRY_PICK_ACTION: &str = "cherry-pick";
 
+/// The menu of a history row: the branches at its commit to switch to, and
+/// cherry-picking its commit onto HEAD. Its items are always the same: an item that does
+/// not apply to the commit of the row is disabled, not left out. Only the
+/// branches listed under "Switch branch" follow the commit.
+///
 /// The single popover shared by every history row. It lives on a widget that
 /// outlives the rows, because ListView reuses rows and refreshing replaces them.
 pub struct BranchContextMenu {
     parent: gtk::Box,
     popover: gtk::PopoverMenu,
+    model: RowMenuModel,
     repository_manager: Rc<RepositoryManager>,
     is_busy: Box<dyn Fn() -> bool>,
     on_switch: Rc<dyn Fn(BranchCandidate)>,
+    on_cherry_pick: Rc<dyn Fn(Oid)>,
 }
 
 impl BranchContextMenu {
@@ -28,15 +39,19 @@ impl BranchContextMenu {
         repository_manager: Rc<RepositoryManager>,
         is_busy: impl Fn() -> bool + 'static,
         on_switch: impl Fn(BranchCandidate) + 'static,
+        on_cherry_pick: impl Fn(Oid) + 'static,
     ) -> Rc<BranchContextMenu> {
-        let popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
+        let model = RowMenuModel::new();
+        let popover = gtk::PopoverMenu::from_model(Some(&model.root));
         popover.set_parent(parent);
         Rc::new(BranchContextMenu {
             parent: parent.clone(),
             popover,
+            model,
             repository_manager,
             is_busy: Box::new(is_busy),
             on_switch: Rc::new(on_switch),
+            on_cherry_pick: Rc::new(on_cherry_pick),
         })
     }
 
@@ -78,15 +93,16 @@ impl BranchContextMenu {
     }
 
     fn open(&self, row: &gtk::Widget, x: f64, y: f64, commit_id: Oid) -> Result<(), Error> {
-        let (menu_model, action_group) = create_menu_for_commit(
+        let action_group = prepare_menu_for_commit(
+            &self.model,
             commit_id,
             &self.repository_manager,
             (self.is_busy)(),
             Rc::clone(&self.on_switch),
+            Rc::clone(&self.on_cherry_pick),
         )?;
         self.parent
             .insert_action_group(ACTION_GROUP_NAME, Some(&action_group));
-        self.popover.set_menu_model(Some(&menu_model));
 
         let point = row
             .compute_point(&self.parent, &graphene::Point::new(x as f32, y as f32))
@@ -107,42 +123,76 @@ impl BranchContextMenu {
     }
 }
 
-/// While another task is running the menu has no candidates, so nothing can be
-/// picked that the task runner would refuse to start.
-fn create_menu_for_commit(
+/// Fills the menu with the branches of the commit, and returns the actions
+/// that enable its items for the commit. While another task is running,
+/// cherry-picking is disabled like switching, for the task runner would
+/// refuse to start it.
+fn prepare_menu_for_commit(
+    model: &RowMenuModel,
     commit_id: Oid,
     repository_manager: &RepositoryManager,
     is_busy: bool,
     on_switch: Rc<dyn Fn(BranchCandidate)>,
-) -> Result<(gio::Menu, gio::SimpleActionGroup), Error> {
-    let candidates = if is_busy {
-        Vec::new()
-    } else {
-        find_branch_candidates(&repository_manager.open()?, commit_id)?
-    };
-    let menu = create_menu_model(&candidates);
-    let actions = create_action_group(candidates, on_switch);
-    Ok((menu, actions))
+    on_cherry_pick: Rc<dyn Fn(Oid)>,
+) -> Result<gio::SimpleActionGroup, Error> {
+    let candidates = find_candidates(commit_id, repository_manager, is_busy)?;
+    let cherry_pick_enabled =
+        !is_busy && can_cherry_pick(&repository_manager.open()?, commit_id)?;
+    let actions = create_action_group(&candidates, on_switch);
+    actions.add_action(&create_cherry_pick_action(
+        commit_id,
+        cherry_pick_enabled,
+        on_cherry_pick,
+    ));
+    model.set_candidates(&candidates);
+    Ok(actions)
 }
 
-fn create_menu_model(candidates: &[BranchCandidate]) -> gio::Menu {
-    let root = gio::Menu::new();
-    if candidates.is_empty() {
-        let action = format!("{ACTION_GROUP_NAME}.{NO_CANDIDATES_ACTION}");
-        root.append(Some(SWITCH_BRANCH_LABEL), Some(&action));
-        return root;
+/// While another task is running there are no candidates, so nothing can be
+/// picked that the task runner would refuse to start.
+fn find_candidates(
+    commit_id: Oid,
+    repository_manager: &RepositoryManager,
+    is_busy: bool,
+) -> Result<Vec<BranchCandidate>, Error> {
+    if is_busy {
+        return Ok(Vec::new());
+    }
+    find_branch_candidates(&repository_manager.open()?, commit_id)
+}
+
+/// The items of the row menu, made once and kept for every row.
+struct RowMenuModel {
+    root: gio::Menu,
+    /// The branches to switch to, which change with the commit
+    switch_branch: gio::Menu,
+}
+
+impl RowMenuModel {
+    fn new() -> RowMenuModel {
+        let root = gio::Menu::new();
+        let switch_branch = gio::Menu::new();
+        let item = gio::MenuItem::new_submenu(Some(SWITCH_BRANCH_LABEL), &switch_branch);
+        // The action only makes the item follow whether there is a branch to
+        // switch to: GTK still opens the submenu, and does not activate it
+        item.set_attribute_value(
+            ACTION_ATTRIBUTE,
+            Some(&format!("{ACTION_GROUP_NAME}.{SWITCH_BRANCH_ACTION}").to_variant()),
+        );
+        root.append_item(&item);
+        let cherry_pick_action = format!("{ACTION_GROUP_NAME}.{CHERRY_PICK_ACTION}");
+        root.append(Some(CHERRY_PICK_LABEL), Some(&cherry_pick_action));
+        RowMenuModel { root, switch_branch }
     }
 
-    let submenu = gio::Menu::new();
-    for (index, candidate) in candidates.iter().enumerate() {
-        let action = format!("{ACTION_GROUP_NAME}.{SWITCH_ACTION_PREFIX}{index}");
-        let label = candidate_menu_label(candidate, candidates);
-        submenu.append(Some(&label), Some(&action));
+    fn set_candidates(&self, candidates: &[BranchCandidate]) {
+        self.switch_branch.remove_all();
+        for (index, candidate) in candidates.iter().enumerate() {
+            let action = format!("{ACTION_GROUP_NAME}.{SWITCH_ACTION_PREFIX}{index}");
+            let label = candidate_menu_label(candidate, candidates);
+            self.switch_branch.append(Some(&label), Some(&action));
+        }
     }
-
-    let item = gio::MenuItem::new_submenu(Some(SWITCH_BRANCH_LABEL), &submenu);
-    root.append_item(&item);
-    root
 }
 
 fn candidate_menu_label(candidate: &BranchCandidate, candidates: &[BranchCandidate]) -> String {
@@ -163,19 +213,19 @@ fn candidate_menu_label(candidate: &BranchCandidate, candidates: &[BranchCandida
     label.replace('_', "__")
 }
 
+/// The actions of the row menu for one commit. Each item of the menu has its
+/// action here, enabled only when the item applies to the commit.
 fn create_action_group(
-    candidates: Vec<BranchCandidate>,
+    candidates: &[BranchCandidate],
     on_switch: Rc<dyn Fn(BranchCandidate)>,
 ) -> gio::SimpleActionGroup {
     let group = gio::SimpleActionGroup::new();
 
-    if candidates.is_empty() {
-        let action = gio::SimpleAction::new(NO_CANDIDATES_ACTION, None);
-        action.set_enabled(false);
-        group.add_action(&action);
-    }
+    let switch_branch = gio::SimpleAction::new(SWITCH_BRANCH_ACTION, None);
+    switch_branch.set_enabled(!candidates.is_empty());
+    group.add_action(&switch_branch);
 
-    for (index, candidate) in candidates.into_iter().enumerate() {
+    for (index, candidate) in candidates.iter().cloned().enumerate() {
         let action = gio::SimpleAction::new(&format!("{SWITCH_ACTION_PREFIX}{index}"), None);
         action.set_enabled(!candidate.is_current);
 
@@ -185,6 +235,17 @@ fn create_action_group(
     }
 
     group
+}
+
+fn create_cherry_pick_action(
+    commit_id: Oid,
+    enabled: bool,
+    on_cherry_pick: Rc<dyn Fn(Oid)>,
+) -> gio::SimpleAction {
+    let action = gio::SimpleAction::new(CHERRY_PICK_ACTION, None);
+    action.set_enabled(enabled);
+    action.connect_activate(move |_, _| on_cherry_pick(commit_id));
+    action
 }
 
 #[cfg(test)]

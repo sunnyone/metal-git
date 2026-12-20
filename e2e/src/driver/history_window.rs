@@ -16,6 +16,7 @@ const CURRENT_BRANCH_DESCRIPTION: &str = "Current branch";
 const MENU_ITEMS: &str = "//Menu//MenuItem";
 const SUBMENU_ITEM: &str = "//Menu//MenuItem[@expandable='true']";
 const SWITCHED_PREFIX: &str = "Switched to ";
+const CHERRY_PICKED_PREFIX: &str = "Cherry-picked ";
 
 /// The history window: the commit history, the branch tree and the toolbar.
 pub struct HistoryWindowDriver {
@@ -160,8 +161,27 @@ impl HistoryWindowDriver {
         self.wait_for_switch(&before).await
     }
 
-    /// Selects the row, opens its menu and enters "Switch branch".
-    async fn open_switch_submenu(&self, subject: &str) -> Result<()> {
+    /// Opens the menu of the history row whose subject contains `subject`,
+    /// chooses "Cherry-pick" and waits until it finishes. Returns the status
+    /// bar's message, like "Cherry-picked 1234567 onto master as 89abcde".
+    pub async fn cherry_pick_from_history_row(&self, subject: &str) -> Result<String> {
+        ensure_no_dialog(&self.session).await?;
+        let before = self.status_message().await?;
+        self.open_row_menu(subject).await?;
+        // The items have no names to find them by. "Switch branch" comes
+        // first and has the focus, and "Cherry-pick" is next.
+        self.session.locate(MENU_ITEMS).first().wait_for_visible().await?;
+        self.session.press_chord("Down").await?;
+        self.session.press_chord("Return").await?;
+        wait_for_status(&self.session, &before, "the cherry-pick to finish", |message| {
+            message.starts_with(CHERRY_PICKED_PREFIX)
+        })
+        .await
+    }
+
+    /// Selects the row whose subject contains `subject` and opens its menu
+    /// from the keyboard.
+    async fn open_row_menu(&self, subject: &str) -> Result<()> {
         let row = format!(
             "{}[.//Label[contains(@name, {})]]",
             HISTORY_ROWS,
@@ -169,6 +189,12 @@ impl HistoryWindowDriver {
         );
         select_with_pointer(&self.window(), &row).await?;
         self.session.press_chord("Shift+F10").await?;
+        Ok(())
+    }
+
+    /// Selects the row, opens its menu and enters "Switch branch".
+    async fn open_switch_submenu(&self, subject: &str) -> Result<()> {
+        self.open_row_menu(subject).await?;
         let submenu = self.session.locate(SUBMENU_ITEM).first();
         submenu.wait_for_visible().await?;
         self.session.press_chord("Right").await?;

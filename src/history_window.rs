@@ -4,6 +4,7 @@ use crate::branch::{BranchCandidate, BranchKind};
 use crate::branch_context_menu::BranchContextMenu;
 use crate::branch_menu::BranchMenu;
 use crate::branch_tree::{self, BranchTreeKind, BranchTreeNode};
+use crate::cherry_pick_operation::CherryPickOperation;
 use crate::commit_diff_panel::CommitDiffPanel;
 use crate::fetch_operation::FetchOperation;
 use crate::gtk_utils;
@@ -307,6 +308,7 @@ impl HistoryWindow {
         let task_runner = TaskRunner::new();
         let history_window = Rc::new_cyclic(|weak: &Weak<HistoryWindow>| {
             let context_menu_weak = weak.clone();
+            let cherry_pick_weak = weak.clone();
             let busy_task_runner = task_runner.clone();
             let branch_context_menu = BranchContextMenu::new(
                 &history_panel,
@@ -315,6 +317,11 @@ impl HistoryWindow {
                 move |candidate| {
                     if let Some(history_window) = context_menu_weak.upgrade() {
                         history_window.switch_branch(candidate);
+                    }
+                },
+                move |commit_id| {
+                    if let Some(history_window) = cherry_pick_weak.upgrade() {
+                        history_window.cherry_pick(commit_id);
                     }
                 },
             );
@@ -1077,6 +1084,16 @@ impl HistoryWindow {
             long_running_operation::start_operation(
                 &self.task_runner,
                 SwitchBranchOperation { git_dir, candidate },
+                &self.status_sender,
+            );
+        }
+    }
+
+    fn cherry_pick(&self, commit_id: git2::Oid) {
+        if let Some(git_dir) = self.git_dir() {
+            long_running_operation::start_operation(
+                &self.task_runner,
+                CherryPickOperation { git_dir, commit_id },
                 &self.status_sender,
             );
         }
