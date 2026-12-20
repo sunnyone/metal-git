@@ -261,6 +261,7 @@ fn history_window_scenarios() {
     file_tree_panel_should_show_the_files_of_the_chosen_commit(&app);
     file_tree_panel_should_read_the_files_only_while_it_is_shown(&app);
     file_tree_panel_should_show_the_content_of_the_chosen_file(&app);
+    file_tree_panel_should_color_the_content_by_its_language(&app);
     history_window_should_have_a_files_tab(&app);
     diff_viewer_should_show_only_the_diff_asked_for_last(&app);
     dropping_the_diff_viewer_should_stop_the_diff_on_its_way(&app);
@@ -936,6 +937,65 @@ fn file_tree_panel_should_show_the_content_of_the_chosen_file(app: &gtk::Applica
     history_state.select_commit(Some(second));
     assert_eq!(None, panel.selected_path());
     assert_eq!("", panel.content_text());
+
+    window.close();
+}
+
+/// Runs the main loop until the tokens of the file shown are found and colored.
+fn wait_for_highlight(panel: &CommitFileTreePanel) {
+    let context = gtk::glib::MainContext::default();
+    while panel.is_highlighting() {
+        context.iteration(true);
+    }
+    while context.iteration(false) {}
+}
+
+fn file_tree_panel_should_color_the_content_by_its_language(app: &gtk::Application) {
+    let temp_dir = TempDir::with_prefix("commit-file-tree-highlight").unwrap();
+    let repo = Repository::init(temp_dir.path()).unwrap();
+    let commit = commit_files(
+        &repo,
+        &[
+            ("main.rs", "// entry\nfn main() {}\n"),
+            ("notes.txt", "fn is not code here\n"),
+            ("link", "main.rs"),
+        ],
+    );
+    let repository_manager = RepositoryManager::new();
+    repository_manager.set_work_dir_path(temp_dir.path().to_str().unwrap());
+
+    let history_state = HistoryState::new();
+    let panel = CommitFileTreePanel::new(repository_manager, history_state.clone());
+    let window = gtk::Window::builder().application(app).build();
+    window.set_child(Some(&panel));
+    window.present();
+    while gtk::glib::MainContext::default().iteration(false) {}
+    history_state.select_commit(Some(commit));
+
+    // The text is shown at once, and colored once its tokens are found
+    panel.select_path("main.rs");
+    assert_eq!("// entry\nfn main() {}\n", panel.content_text());
+    wait_for_highlight(&panel);
+    let tokens = panel.content_tokens();
+    assert!(tokens.contains(&("// entry".to_string(), "token-comment".to_string())), "{:?}", tokens);
+    assert!(tokens.contains(&("fn".to_string(), "token-keyword".to_string())), "{:?}", tokens);
+
+    // A file of no known language stays plain
+    panel.select_path("notes.txt");
+    wait_for_highlight(&panel);
+    assert!(panel.content_tokens().is_empty());
+
+    // The tokens of a file are not used once another file is shown
+    panel.select_path("main.rs");
+    assert!(panel.is_highlighting());
+    panel.select_path("notes.txt");
+    // Long enough for the thread of main.rs to end, had it not been stopped
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        while gtk::glib::MainContext::default().iteration(false) {}
+    }
+    assert_eq!("fn is not code here\n", panel.content_text());
+    assert!(panel.content_tokens().is_empty());
 
     window.close();
 }

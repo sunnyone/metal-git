@@ -6,7 +6,10 @@ use gtk::subclass::prelude::*;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use crate::commit_tree::{self, CommitTreeEntry, CommitTreeKind};
+use crate::background_task::CancelToken;
+use crate::commit_tree::{self, CommitTreeEntry, CommitTreeKind, FileContent};
+use crate::diff::{self, LineTokens};
+use crate::diff_view;
 use crate::gtk_utils;
 use crate::history_state::HistoryState;
 use crate::repository_manager::RepositoryManager;
@@ -16,7 +19,8 @@ const TREE_WIDTH: i32 = 260;
 
 mod imp {
     use super::*;
-    use std::cell::{Cell, OnceCell};
+    use crate::background_task::CancelOnDrop;
+    use std::cell::{Cell, OnceCell, RefCell};
 
     #[derive(Default)]
     pub struct CommitFileTreePanel {
@@ -31,8 +35,14 @@ mod imp {
         pub shown_commit: Cell<Option<git2::Oid>>,
         /// The content of the file selected in the tree
         pub content_view: gtk::TextView,
-        /// The entry whose content is shown, if any
-        pub shown_content: Cell<Option<git2::Oid>>,
+        /// The entry whose content is shown, if any, by its blob and its path,
+        /// which tells its language
+        pub shown_content: RefCell<Option<(git2::Oid, String)>>,
+        /// Stops finding the tokens of the file shown when it is replaced
+        pub highlighting: RefCell<Option<CancelOnDrop>>,
+        /// Counts the files whose tokens were asked for, so that tokens found
+        /// for a file shown before are left unused
+        pub highlight_generation: Cell<u64>,
     }
 
     #[glib::object_subclass]
@@ -106,6 +116,7 @@ impl CommitFileTreePanel {
         content_view.set_monospace(true);
         content_view.set_left_margin(6);
         content_view.set_top_margin(4);
+        diff_view::add_token_tags(&content_view.buffer().tag_table());
         gtk_utils::set_accessible_label(content_view, "File content");
         let content_scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Automatic)
@@ -258,20 +269,24 @@ impl CommitFileTreePanel {
 
     /// Shows the content of the entry selected in the tree, or nothing for a
     /// folder or when no row is selected. A file is read again only when
-    /// another one is chosen.
+    /// another one is chosen. Its text is shown plain at once, then colored
+    /// once its tokens are found on another thread.
     fn show_selected_content(&self) {
         let entry = self
             .selection()
             .selected_item()
             .and_downcast::<gtk::TreeListRow>()
-            .and_then(|row| tree_entry(&row));
-        let oid = entry
-            .as_ref()
-            .filter(|entry| entry.kind != CommitTreeKind::Folder)
-            .map(|entry| entry.oid);
-        if self.imp().shown_content.replace(oid) == oid && oid.is_some() {
+            .and_then(|row| tree_entry(&row))
+            .filter(|entry| entry.kind != CommitTreeKind::Folder);
+        let key = entry.as_ref().map(|entry| (entry.oid, entry.path.clone()));
+        if key.is_some() && *self.imp().shown_content.borrow() == key {
             return;
         }
+        self.imp().shown_content.replace(key);
+        // Tokens still being found for the file shown before are not wanted
+        self.imp().highlighting.replace(None);
+
+        let mut highlight = None;
         let text = match entry {
             Some(entry) => {
                 let content = self
@@ -279,9 +294,16 @@ impl CommitFileTreePanel {
                     .open()
                     .and_then(|repo| commit_tree::read_content(&repo, &entry));
                 match content {
+                    Ok(Some(FileContent::Text(text))) => {
+                        // A link holds a path, which is not in the language of its name
+                        if entry.kind == CommitTreeKind::File {
+                            highlight = Some(entry.path.clone());
+                        }
+                        text
+                    }
                     Ok(content) => content.map(|content| content.display_text()).unwrap_or_default(),
                     Err(err) => {
-                        self.imp().shown_content.set(None);
+                        self.imp().shown_content.replace(None);
                         format!("Cannot read {}: {}", entry.path, err.message())
                     }
                 }
@@ -295,6 +317,74 @@ impl CommitFileTreePanel {
         if let Some(adjustment) = view.vadjustment() {
             adjustment.set_value(0.0);
         }
+        if let Some(path) = highlight {
+            self.highlight_content(path, text);
+        }
+    }
+
+    /// Finds the tokens of `text`, the text shown, on another thread, and
+    /// colors it with them unless another file is shown by then.
+    fn highlight_content(&self, path: String, text: String) {
+        let cancel = CancelToken::default();
+        let token = cancel.clone();
+        let thread = gio::spawn_blocking(move || diff::highlight_text(&path, &text, &token));
+        let generation = self.imp().highlight_generation.get() + 1;
+        self.imp().highlight_generation.set(generation);
+        // Replacing it, as when another file is chosen, stops the thread
+        self.imp().highlighting.replace(Some(cancel.cancel_on_drop()));
+        let weak = self.downgrade();
+        glib::spawn_future_local(async move {
+            let Ok(Some(lines)) = thread.await else { return };
+            let Some(panel) = weak.upgrade() else { return };
+            if panel.imp().highlight_generation.get() != generation
+                || panel.imp().highlighting.borrow().is_none()
+            {
+                return;
+            }
+            panel.imp().highlighting.replace(None);
+            panel.color_content(&lines);
+        });
+    }
+
+    fn color_content(&self, lines: &[LineTokens]) {
+        let buffer = self.imp().content_view.buffer();
+        for (line, tokens) in lines.iter().enumerate() {
+            for (range, token) in tokens {
+                let (Some(start), Some(end)) = (
+                    buffer.iter_at_line_index(line as i32, range.start as i32),
+                    buffer.iter_at_line_index(line as i32, range.end as i32),
+                ) else {
+                    continue;
+                };
+                buffer.apply_tag_by_name(diff_view::token_tag_name(*token), &start, &end);
+            }
+        }
+    }
+
+    /// Whether the tokens of the file shown are still being found.
+    #[cfg(test)]
+    pub fn is_highlighting(&self) -> bool {
+        self.imp().highlighting.borrow().is_some()
+    }
+
+    /// The parts of the content view colored as tokens, with their kinds.
+    #[cfg(test)]
+    pub fn content_tokens(&self) -> Vec<(String, String)> {
+        let buffer = self.imp().content_view.buffer();
+        let mut tokens = Vec::new();
+        let mut iter = buffer.start_iter();
+        loop {
+            if let Some(tag) = iter.toggled_tags(true).first() {
+                let mut end = iter;
+                end.forward_to_tag_toggle(Some(tag));
+                let name = tag.name().map(|name| name.to_string()).unwrap_or_default();
+                tokens.push((buffer.text(&iter, &end, false).to_string(), name));
+            }
+            if !iter.forward_to_tag_toggle(None::<&gtk::TextTag>) {
+                break;
+            }
+        }
+        tokens
     }
 
     /// The text of the content view.

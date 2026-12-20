@@ -19,4 +19,4 @@ pub use model::{
     initially_open, DiffHunk, DiffLine, FileDiff, FileStatus, LineKind, SideBySideRow,
     MAX_OPEN_FILE_LINES, MAX_OPEN_TOTAL_LINES,
 };
-pub use syntax::{FileTokens, Segment, Token, MAX_HIGHLIGHT_LINE_BYTES};
+pub use syntax::{highlight_text, FileTokens, LineTokens, Segment, Token, MAX_HIGHLIGHT_LINE_BYTES};
