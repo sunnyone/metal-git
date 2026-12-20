@@ -146,8 +146,11 @@ fn menu_label(popover: &gtk::PopoverMenu, label: &str) -> gtk::Label {
 fn model_button(popover: &gtk::PopoverMenu, label: &str) -> gtk::Widget {
     let mut pending = vec![popover.clone().upcast::<gtk::Widget>()];
     while let Some(widget) = pending.pop() {
+        // The title of a submenu is a button back to the main menu, by the
+        // same label as the item that opens the submenu
         if widget.type_().name() == "GtkModelButton"
             && widget.property::<Option<String>>("text").as_deref() == Some(label)
+            && widget.property::<Option<String>>("menu-name").as_deref() != Some("main")
         {
             return widget;
         }
@@ -280,7 +283,7 @@ fn should_switch_from_the_right_clicked_history_row_and_refresh_the_window(app: 
             .and_then(|value| value.get::<String>())
     );
     assert!(root_popover.is_visible());
-    assert!(empty_menu.item_link(0, SUBMENU_LINK_NAME).is_none());
+    assert_eq!(0, submenu(&empty_menu).n_items());
     assert!(!model_button(&root_popover, "Switch branch").is_sensitive());
 
     let tip_row = row_for_commit(&history_window, test_repo.tip);
